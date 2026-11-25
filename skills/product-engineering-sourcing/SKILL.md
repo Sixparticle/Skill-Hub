@@ -3,7 +3,7 @@ name: product-engineering-sourcing
 description: >-
   Turn a substantially defined physical consumer-product concept, sketch, image or brief into a pre-engineering research package: functional and material breakdown, mechanism and manufacturing-process alternatives, evidence-backed cost-performance tradeoffs, procurement BOM, specialized versus ODM/OEM supplier strategy, verified supplier leads, RFQs, and prototype validation plan. Use for Chinese supply-chain research, product feasibility, material selection, independent China-market component cost benchmarking and factory matching after concept definition; not for demand discovery alone, certified engineering, final production drawings or placing orders. Supports Chinese-language reports, autonomous research with explicit assumptions, and incremental revisions.
 ---
-# 实体产品技术拆解与供应链开发 V1.2
+# 实体产品技术拆解与供应链开发 V1.2.1
 
 ## 目标与边界
 从基本确定的产品概念出发，形成能指导询价、打样和供应商对接的前期开发报告。默认中文、中国制造供应链、消费级实体产品；地域、批量、预算以用户指示为准。不是选品研究、最终工程设计、安全认证或实际供应商承诺。不得未经授权发信、下单、披露保密信息或接受报价。
@@ -24,7 +24,7 @@ description: >-
 4. **组件研究**：S级先按功能、物理机制、相近产品、跨行业应用、低成本消费级拆解/DIY案例及反证等方向检索，再比较标准件/轻改/非标，查真实工作参数、技术约束及实验办法；A级对比至少两种有效候选（不足说明），查工艺、性能、成本；B级技术研究从简，但成熟标准件价格必须完成专项查价，不得仅凭印象占位。研究顺序优先解决高风险依赖，非关键模块可并行。用 `references/component-research.md` 的组件卡记录结果。
 5. **选型与决策**：先过硬性需求和安全门槛，再比较总成本、成熟度、良率、可靠性、供应和体验；记录推荐、备选、淘汰原因、成本差异及成立条件。未知不能当作通过。遇核心未验证，提出候选方案并继续条件性预算，不擅自升级为定案。
 6. **整机集成**：检查电气/机械/材料/尺寸/热/功耗/公差/装配/安全接口；检查可制造性与维修性、产品类别及目标市场的关键合规风险。发现冲突回到关联组件，更新依赖及成本；列出P0最小原理验证、EVT功能样机、DVT设计验证、PVT试产的独立预算与继续投入门槛；先简后繁，先功能样机后正式开模。
-7. **成本**：以中国市场独立采购BOM为主；先查同规格国内批量价格，再查可比消费级组件和专业加工价格，再做有国内数据支撑的工程模型。逐行分类 standard/custom/mixed/raw/process，并填写采购规格及理由；所有非标或混合组件及E4成本行必须完成结构化内部拆解 `breakdowns`（标准件/原料、加工及必要服务、专业厂增量利润另列，未知保留）。拆解仅用于内部成本认识与议价，不重复计入独立BOM。成熟件及拆解中的标准件/原料/加工输入填写 `price_searches`；同规格→可比规格/批量→更换国内渠道，E5至少三类渠道且含exact与comparable，工具受限如实标记。E4按有证据的输入金额计算有效覆盖，优先补查未知及最高缺口；80%有效覆盖、40%直接/可比整件价格为试行目标，不造数。按实际采购单元记录规格、单价、数量、批量、币种、税运、证据等级、低/基准/高情景。至少对成本最高的3–5项（不足则全部）追查低成本替代方案，列节省额、体验/风险、证据、议价问题；重算独立BOM。分开装配、包装、整机主供应商附加费、一次性研发/样品/模具（不纳入材料BOM；不得推测供应商报价作为目标）。不得混合不同口径或将未知当零。使用 `scripts/build_package.py` 自动计算及输出；若脚本不可用，明确并独立复核计算，保留原始数据。用 `assets/project-template.json` 和 `references/data-contract.md`；V1.2新增字段必须填写，旧项目明确迁移而非静默沿用。
+7. **成本**：以中国市场独立采购BOM为主；先查同规格国内批量价格，再查可比消费级组件和专业加工价格，再做有国内数据支撑的工程模型。逐行分类 standard/custom/mixed/raw/process，并填写采购规格及理由；所有非标或混合组件及E4成本行必须完成结构化内部拆解 `breakdowns`（标准件/原料、加工及必要服务、专业厂增量利润另列，未知保留）。拆解仅用于内部成本认识与议价，不重复计入独立BOM。成熟件及可独立核价的拆解输入填写 `price_searches`。首轮出现高金额缺口、套件内部成本不清、规格或数量档不符时，执行 [国内补价专项](references/cost-research.md#国内补价专项)，逐件换国内垂直渠道核价，核对具体SKU和真实采购数量后再定级。E4按有证据的输入金额计算有效覆盖，优先补查未知及最高缺口；80%有效覆盖、40%直接/可比整件价格为试行目标，不造数。按实际采购单元记录规格、单价、数量、批量、币种、税运、证据等级、低/基准/高情景。至少对成本最高的3–5项（不足则全部）追查低成本替代方案，列节省额、体验/风险、证据、议价问题；重算独立BOM。分开装配、包装、整机主供应商附加费、一次性研发/样品/模具（不纳入材料BOM；不得推测供应商报价作为目标）。不得混合不同口径或将未知当零。使用 `scripts/build_package.py` 自动计算及输出；若脚本不可用，明确并独立复核计算，保留原始数据。用 `assets/project-template.json` 和 `references/data-contract.md`；V1.2新增字段必须填写，旧项目明确迁移而非静默沿用。
 8. **供应链**：核心组件专业厂家独立对接，重要组件自主比价但通常由主供应商执行，普通件委托采购；若整机厂家拥有可验证核心能力，可建议一体化ODM。分别搜索专业厂家和整机集成方；对指定地域先做市内多关键词交叉检索并逐一核验，再扩大到周边，记录实际覆盖与遗漏风险；明确地址/工厂与注册地差异、业务、技术能力、联系方式证据、关联企业、报价条件、未验证事项。制定RFQ、样品验证、交付权属和分项报价策略；实际沟通留待授权。
 9. **审核与输出**：按 `references/quality-checklist.md` 从反方视角复核原始需求、关键证据、BOM数学和重复、供应商真实性、技术冲突及未决项。独立审核器可用时使用，否则明确自审非独立。修复问题或标记；禁止把风险未闭环的报告写成量产放行。交付 HTML+结构化数据+成本及厂家表+决策记录+RFQ+验证清单。报告优先给推荐/极简/备选路线、独立材料BOM、价格证据覆盖、成本议价抓手、关键风险、优先对接对象及最小验证投入；技术详表及证据置后。报告要能指导行动而非只给材料百科。
 
@@ -32,5 +32,5 @@ description: >-
 - 使用 `assets/project-template.json` 作为格式参考，实际数据不得带示例占位内容。记录所有外部重要结论的来源链接、发布日期/访问日期、实际支撑内容及证据限制。来源不可打开时只作线索。
 - 运行 `python scripts/build_package.py PROJECT.json OUTPUT_DIR`（以技能目录为当前目录或用绝对路径）。先运行 `python scripts/build_package.py PROJECT.json OUTPUT_DIR --check-only`，按错误逐项补研究或如实标记无法获取；未通过不能包装成完整交付。脚本验证强制非标/E4拆解、标准件查询记录、成本模型对账、实际证据金额、数据引用、采购层级、报价场景和金额，再生成独立HTML、CSV、JSON、Markdown及可选XLSX。若需要正式Excel且可调用电子表格能力，按其规则制作/复核表格。脚本不会替代技术事实核验，也不能自行联网搜价或保证声明真实。低覆盖或访问受限必须注明研究未完整、剩余缺口与补查顺序；不得通过改分类、伪造搜索记录、抬高证据等级绕过。额外交付 `cost-breakdown.csv`、`price-searches.csv`、`cost-breakdown-summary.json` 及覆盖率；提出可复用经验条目（非自动写回知识库）。
 - HTML采用 `assets/report-template.html`，保持响应式、可打印、离线阅读，不加载外部JS。若有必要，可额外绘制有标注的机制示意，不冒充CAD/仿真。提供所有已生成文件的链接；说明关键假设、证据缺口和未完成工作。
-- 增量修订：读取上次 `project.json`，保留未变ID和已确认需求；沿依赖关系重查受影响组件及下游成本/厂商/RFQ，再完整重跑审核。记录版本、变更原因和废弃假设，不静默覆盖用户确认。
+- 增量修订：读取上次 `project.json`，保留未变ID和已确认需求；沿依赖关系重查受影响组件及下游成本/厂商/RFQ，再完整重跑审核。记录版本、变更原因和废弃假设，不静默覆盖用户确认。若只补价，交付更新后的BOM和覆盖率对照，列新增证据、目录线索与正式询价缺口。
 - `references/glance-dock-case.md` 仅用于回顾、审核训练或用户明确要求对比时读取；盲测新概念不读取，不把其中参数作为通用默认。
