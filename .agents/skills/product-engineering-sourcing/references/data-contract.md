@@ -20,3 +20,14 @@
 `source_ids` 必须引用现有来源。E1/E2/E3价格需至少一条对应层级的证据；E4/E5至少写假设和局限。厂商经核验的记录至少有真实来源链接；未核实线索不可写成已验证。脚本只检查结构与数值，不判断网页事实真伪。
 
 未调查的费用类别必须添加明确的未知行（null）；确实不适用时注明不适用原因并填写0，不能用空类别暗示免费。
+
+## V1.1 扩展（新任务必填，旧任务显式迁移）
+- project: `cost_market`（默认 CN；仅用户明确改变采购市场时修改）、`decision_summary`（推荐/简化路线、主要风险、优先对接对象、下一步）、`selected_route_id`。`cost_basis` 说明独立材料/部件/必要工艺采购口径及排除项。
+- sources: 价格来源新增 `price_market`（CN或实际采购国家代码）、`price_basis`（domestic_quote/domestic_bulk/domestic_comparable/domestic_input/china_export/domestic_sample/foreign_retail/other），`price_detail`（规格、金额、单位、MOQ、税运、渠道及日期）。技术T不需要价格字段。中国出口/国内样品只能线索，不能独立支撑E1–E4。引用价格证据时必须与采购市场匹配；E4引用至少一个合格国内市场价格输入（E1–E3或有明细的E4 domestic_input）。
+- components: `research_scope`（独立问题或复用的系统ID）、`validation_priority`（critical/normal）。研究等级与验证优先级分离。
+- costs: `model`（E4的国内价格输入、用量、计算和假设；其他可空）；E5已知金额必须标明占位。`material` 只计独立BOM。其他类别单列，不计算推定整机报价。
+- routes: 每项 `id,name,mechanism,experience,complexity,conditions,upgrade_trigger,source_ids,delta_costs`。`selected_route_id` 指基准采购BOM，基准路线delta为空；其他路线以相对于同一采购BOM的可追溯部件差额列 `name,low,base,high,source_ids,basis`（各场景每台人民币增减额，可负或null；不要求差额单调，但净成本区间应单调）。不适用的路线可说明排除原因，不强行虚构估价。差额未知则总价未知。
+- savings: 重点成本项 `cost_id,alternative,delta_base,tradeoff,condition,source_ids,negotiation`，delta_base为与基准相比的每台增减（负数为节省、null为待定）；不自动将不相容方案的降本相加。覆盖最高3–5个已知材料成本项（不足则全部）。
+- stages: `stage,scope,low,base,high,basis,gate`（阶段独立增量人民币预算、null未知；P0/EVT/DVT/PVT按实际适用性；不与one_time重复累计）。
+- supplier_search: `area,queries,coverage,gaps` 数组，记录实际本地搜索及扩围依据。
+- `audit` 增加 `complexity_review`、`cost_review`（结论及缺口）。脚本检查结构与声明的市场/渠道，不验证网页真实性、技术可行性或报价。
