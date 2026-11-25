@@ -1,0 +1,32 @@
+{
+  "project": {
+    "name": "",
+    "version": "1.0",
+    "date": "",
+    "market": "",
+    "currency": "CNY",
+    "quantity": 1000,
+    "cumulative_quantity": 1000,
+    "cost_basis": "",
+    "summary": "",
+    "mechanism": "",
+    "integration": "",
+    "sourcing_strategy": ""
+  },
+  "requirements": [],
+  "sources": [],
+  "components": [],
+  "decisions": [],
+  "costs": [],
+  "suppliers": [],
+  "risks": [],
+  "rfqs": [],
+  "roadmap": [],
+  "audit": {
+    "method": "",
+    "findings": [],
+    "remaining_gaps": [],
+    "status": "draft",
+    "score": null
+  }
+}
