@@ -1,0 +1,4 @@
+interface:
+  display_name: "实体产品技术拆解与供应链开发"
+  short_description: "从产品概念到技术选型、BOM成本与供应商对接"
+  default_prompt: "根据我提供的产品概念，自动执行技术拆解、材料工艺研究、成本估算、供应商调查和验证计划，生成完整开发报告。"
