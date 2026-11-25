@@ -1,2 +1,15 @@
-# Skill-Hub
-Private workspace for skills shared by Codex Cloud, Dots cloud computers, and other agents.
+# Skill Hub
+
+Codex Cloud、Dots 云电脑和其他 Agent 共用的私有 Skills 仓库。
+
+## Skills
+
+| Skill | 用途 |
+| --- | --- |
+| [social-product-trend-research](.agents/skills/social-product-trend-research/SKILL.md) | 从 YouTube、Reddit 和 Facebook 发现产品形态，判定社媒热度，并核验 Amazon US 在售与销量。 |
+
+## 在云端使用
+
+1. 让运行环境连接或克隆 `Sixparticle/Skill-Hub`，并将检出的仓库用作工作区。需要写回更新的环境应使用有写入权限的 GitHub 凭据。通过环境自带的 GitHub 授权或密钥设置管理凭据。
+2. 使用工作区内的 `.agents/skills/`。如果 Agent 使用其他 Skills 目录，将所需 Skill 的整个文件夹复制到对应目录，保留其脚本和参考资料。
+3. 实时社媒采样需要运行环境可用的 Treg 工具或 CLI。Amazon US 核验按任务需要使用联网工具、卖家精灵和西柚洞察。离线热度脚本使用 Python 3 标准库。
