@@ -4,6 +4,7 @@ import argparse, csv, html, json, math, sys
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
+from cost_guard import gate as cost_gate, metrics as effective_coverage, breakdown_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 CATEGORIES = {'material':'独立材料/零部件及必要工艺BOM','assembly':'装配及测试','packaging':'包装','overhead':'管理/利润等','one_time':'一次性费用'}
@@ -101,6 +102,7 @@ def validate(d):
     if not d.get('suppliers'): warnings.append('No suppliers recorded')
     if not d.get('audit',{}).get('method'): warnings.append('No audit method recorded')
     validate_v11(d, errors, warnings, indexes)
+    cost_gate(d, errors, warnings, valid_price)
     return errors,warnings
 
 
@@ -253,7 +255,9 @@ def render(d, t, warnings):
     def amount(b): return fmt(b['known'])+('（已知小计；缺 '+','.join(b['missing'])+'）' if b['missing'] else '')
     def metric(title,b): return '<div class="metric"><span>'+esc(title)+'</span><strong>'+esc(currency+' '+amount(b))+'</strong></div>'
     b=t['base']['material']
-    section('overview','01 / 执行摘要','<p>'+esc(p.get('summary'))+'</p><div class="metrics">'+metric('独立材料BOM基准 / 台（非整机报价）',b)+metric('一次性费用 / 批（另列）',t['base']['one_time'])+'</div><p class="muted">'+esc(f"批量 {p['quantity']} 台；累计摊销 {p['cumulative_quantity']} 台；{p['cost_basis']}")+'</p>')
+    ec0=effective_coverage(d)
+    incomplete=bool(ec0['gaps'] or any('unresolved domestic price' in w for w in warnings))
+    section('overview','01 / 执行摘要','<p class="warn">'+('成本研究尚不完整：预算含未获依据金额或未知项；详见成本研究附录。' if incomplete else '成本证据已按申报字段覆盖；不代表外部真实性核验。')+'</p><p>'+esc(p.get('summary'))+'</p><div class="metrics">'+metric('独立材料BOM基准 / 台（非整机报价）',b)+metric('一次性费用 / 批（另列）',t['base']['one_time'])+'</div><p class="muted">'+esc(f"批量 {p['quantity']} 台；累计摊销 {p['cumulative_quantity']} 台；{p['cost_basis']}")+'</p>')
     section('decision','决策摘要 / 先看这里','<p>'+esc(p.get('decision_summary'))+'</p><p class="warn">独立材料BOM用于掌握市场成本与议价主动权；不是整机ODM/OEM报价，不含其新增毛利及整机装配、包装、开发、模具。</p>'+table(['技术路线','机制','体验','复杂度','成立条件','升级门槛'],recs('routes',['name','mechanism','experience','complexity','conditions','upgrade_trigger']))+table(['路线','低BOM','基准BOM','高BOM'],[[r['name'],*[None if r['values'][s] is None else fmt(r['values'][s]) for s in SCENARIOS]] for r in route_totals(d,t)]))
     section('requirements','02 / 需求与约束',table(['ID','类型','要求','状态','依据'],recs('requirements',['id','kind','text','status','basis'])))
     body='<h3>工作原理与机制</h3><p>'+esc(p.get('mechanism'))+'</p><h3>接口及整机兼容性</h3><p>'+esc(p.get('integration'))+'</p>'+table(['ID','上级','组件','功能','等级','理由','依赖'],recs('components',['id','parent_id','name','function','tier','reason','dependencies']))
@@ -267,6 +271,9 @@ def render(d, t, warnings):
     body='<p class="warn">情景为预算假设，不是统计置信区间。已包含行不加总；未知值不计作零。</p>'+table(['费用类别',*[NAMES[s] for s in SCENARIOS]],[[label,*[amount(t[s][cat]) for s in SCENARIOS]] for cat,label in CATEGORIES.items()])
     cov=coverage(d); known=sum(x['amount'] for x in cov.values()); n=sum(x['rows'] for x in cov.values())
     body+= '<p class="warn">采购市场：'+esc(p.get('cost_market'))+'。海外零售价格不作为成本依据。下列其他费用单列，不推算整机供应商报价。</p>'+table(['价格证据','行数','行数占比','已知基准金额','已知金额占比'],[[k,v['rows'],f"{v['rows']/n:.1%}" if n else '—',fmt(v['amount']),f"{v['amount']/known:.1%}" if known else '—'] for k,v in cov.items()])+table(['ID','项目','类别','数量','单位','低单价','基准单价','高单价','基准小计','证据级','价格口径','已包含于','来源'],rows)
+    ec=effective_coverage(d)
+    def pct(v): return '待定' if v is None else f'{v:.1%}'
+    body+='<h3>有效价格证据（按输入金额，而非整行提级）</h3>'+table(['已知BOM预算','有效国内依据金额','有效覆盖率','整件直接/可比价格覆盖率','标准件直接/可比价格行数','未知成本行'],[[fmt(ec['known_budget']),fmt(ec['supported_amount']),pct(ec['supported_ratio']),pct(ec['direct_ratio']),str(ec['standard_direct_count'])+'/'+str(ec['standard_count']),ec['unknown_rows']]])+'<p class="warn">80%及40%为试行研究目标；覆盖不足、标准件价格未解决或未知行均须明示缺口。输入证据只支持相应金额，不代表真实成交或供应商利润。</p>'+table(['优先补查成本ID','未获依据金额'],[[x['cost_id'],None if x['unsupported_amount'] is None else fmt(x['unsupported_amount'])] for x in ec['gaps']])
     body+='<h3>降本与议价抓手（差额不自动累加）</h3>'+table(['成本ID','候选','每台差额','体验及风险','验证条件','证据','询价/议价问题'],recs('savings',['cost_id','alternative','delta_base','tradeoff','condition','source_ids','negotiation']))
     included=[r for r in d.get('costs',[]) if r['category']=='material' and not r.get('included_in') and r.get('base') is not None]
     if included:
@@ -275,6 +282,14 @@ def render(d, t, warnings):
             val=dec(r['base'])*dec(r['quantity']); pct=float(val/b['known']*100) if b['known'] else 0
             body+='<p>'+esc(r.get('name'))+' · '+esc(fmt(val))+' · '+f'{pct:.1f}%</p><div class="bar"><i style="width:'+f'{pct:.2f}%'+ '"></i></div>'
     section('cost','05 / BOM及成本情景',body)
+    detail='<p class="warn">下列均按一个采购组件核算，仅用于独立认识内部成本；不能再计入整机BOM。专业厂利润不等于整机主供应商利润；未知不计作零。</p>'
+    summaries={r['cost_id']:r for r in breakdown_summary(d)}
+    for m in d.get('breakdowns',[]):
+        r=summaries[m['cost_id']]['per_unit']['base']
+        detail+='<details><summary>'+esc(m['cost_id']+' · '+m['scope'])+'</summary><p>'+esc(m['method']+'；'+m['reconciliation'])+'</p>'+table(['内部已知小计','内部未知项数','专业厂增量利润','采购构成合计'],[[r['internal_known_subtotal'],r['internal_unknown_count'],r['specialist_margin'],r['procurement_build_up']]])+table(['输入ID','名称','类别','规格','数量/组件','单位','低单价','基准单价','高单价','证据','来源','口径'],[[i.get(k) for k in ('id','name','kind','spec','quantity','unit','low','base','high','grade','source_ids','basis')] for i in m['inputs']])+'</details>'
+    detail+='<details><summary>国内价格查找记录</summary>'+table(['采购ID','输入ID','渠道','阶段','平台','检索词','结果','说明','日期','来源'],recs('price_searches',['cost_id','input_id','channel','stage','venue','query','outcome','detail','date','source_ids']))+'</details>'
+    detail+='<details><summary>技术机制发散记录</summary>'+table(['物理原理','检索','结果','筛选理由','来源'],recs('mechanism_search',['principle','query','result','screening','source_ids']))+'</details>'
+    section('breakdown','成本研究附录 / 非标拆解与查价',detail)
     section('suppliers','06 / 供应商与对接策略','<p>'+esc(p.get('sourcing_strategy'))+'</p>'+table(['ID','企业','类型','地点','地点性质','官网','联系方式','能力','匹配','核验','关联组','报价','证据','下一步'],recs('suppliers',['id','name','type','location','location_type','website','contact','capability','fit','status','group','quote','source_ids','next_action']))+ '<details><summary>本地搜索覆盖</summary>'+table(['区域','检索词','覆盖','缺口'],recs('supplier_search',['area','queries','coverage','gaps']))+'</details>')
     section('rfq','07 / 询价需求书',''.join('<h3>'+esc(r.get('title'))+'</h3><p>'+esc(r.get('body'))+'</p>' for r in d.get('rfqs',[])))
     section('risks','08 / 样品验证与开发路线','<h3>阶段独立投入（不与一次性费用重复加总）</h3>'+table(['阶段','内容','低','基准','高','依据','继续投入门槛'],recs('stages',['stage','scope','low','base','high','basis','gate']))+table(['ID','组件','风险','严重度','实验','通过条件','责任方','状态','来源'],recs('risks',['id','component_ids','risk','severity','test','pass_criteria','owner','status','source_ids']))+table(['步骤','行动','门槛','责任'],recs('roadmap',['step','action','gate','owner'])))
@@ -332,25 +347,31 @@ def write_xlsx(out,d):
         wb.save(out/filename)
     return True
 
-COST_FIELDS=['id','component_id','name','category','quantity','unit','currency','low','base','high','grade','source_ids','basis','included_in','model']
+COST_FIELDS=['id','component_id','name','category','quantity','unit','currency','low','base','high','grade','source_ids','basis','included_in','model','procurement_type','classification_reason','spec','assumption']
 SUPPLIER_FIELDS=['id','name','type','location','location_type','website','contact','capability','fit','status','group','quote','source_ids','next_action']
 
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('project',type=Path); ap.add_argument('out',type=Path); ap.add_argument('--no-xlsx',action='store_true'); args=ap.parse_args()
+    ap=argparse.ArgumentParser(); ap.add_argument('project',type=Path); ap.add_argument('out',type=Path); ap.add_argument('--no-xlsx',action='store_true'); ap.add_argument('--check-only',action='store_true'); args=ap.parse_args()
     d=json.loads(args.project.read_text(encoding='utf-8')); errors,warnings=validate(d)
+    if args.check_only:
+        print(json.dumps({'errors':errors,'warnings':warnings,'effective_coverage':None if errors else effective_coverage(d)},ensure_ascii=False,default=str,indent=2)); return 2 if errors else 0
     if errors: print('\n'.join(errors),file=sys.stderr); return 2
     t=totals(d); out=args.out; out.mkdir(parents=True,exist_ok=True)
     (out/'project.json').write_text(json.dumps(d,ensure_ascii=False,indent=2),encoding='utf-8')
     (out/'report.html').write_text(render(d,t,warnings),encoding='utf-8')
-    (out/'cost-summary.json').write_text(json.dumps({'categories':t,'independent_bom':{s:t[s]['material'] for s in SCENARIOS},'coverage':coverage(d),'routes':route_totals(d,t),'stages':d.get('stages',[]),'note':'Independent procurement BOM only; no inferred ODM/OEM quote'},ensure_ascii=False,default=str,indent=2),encoding='utf-8')
+    (out/'cost-summary.json').write_text(json.dumps({'categories':t,'independent_bom':{s:t[s]['material'] for s in SCENARIOS},'coverage':coverage(d),'effective_coverage':effective_coverage(d),'routes':route_totals(d,t),'stages':d.get('stages',[]),'note':'Independent procurement BOM only; no inferred ODM/OEM quote'},ensure_ascii=False,default=str,indent=2),encoding='utf-8')
+    rows=[dict(i,cost_id=m['cost_id'],method=m['method']) for m in d.get('breakdowns',[]) for i in m['inputs']]
+    write_csv(out/'cost-breakdown.csv',rows,['cost_id','method','id','name','kind','spec','quantity','unit','currency','low','base','high','grade','source_ids','basis','assumption','input_calculation'])
+    write_csv(out/'price-searches.csv',d.get('price_searches',[]),['cost_id','input_id','channel','stage','venue','query','date','outcome','detail','source_ids'])
+    (out/'cost-breakdown-summary.json').write_text(json.dumps(breakdown_summary(d),ensure_ascii=False,default=str,indent=2),encoding='utf-8')
     write_csv(out/'negotiation.csv',d.get('savings',[]),['cost_id','alternative','delta_base','tradeoff','condition','source_ids','negotiation'])
     write_csv(out/'bom.csv',d.get('costs',[]),COST_FIELDS); write_csv(out/'suppliers.csv',d.get('suppliers',[]),SUPPLIER_FIELDS)
     for name,group,fields in [('decisions.md','decisions',['question','choice','alternatives','reason','status','source_ids']),('validation.md','risks',['risk','severity','test','pass_criteria','owner','status','source_ids'])]:
         (out/name).write_text('# '+group+'\n\n'+'\n\n'.join('## '+r['id']+'\n'+'\n'.join('- '+k+': '+str(r.get(k)) for k in fields) for r in d.get(group,[])),encoding='utf-8')
     (out/'rfq.md').write_text('# 询价需求\n\n'+'\n\n---\n\n'.join('## '+str(r.get('title'))+'\n\n'+str(r.get('body')) for r in d.get('rfqs',[])),encoding='utf-8')
     xlsx=not args.no_xlsx and write_xlsx(out,d)
-    (out/'audit.json').write_text(json.dumps({'structural_validation':'passed','warnings':warnings,'xlsx_generated':xlsx,'note':'No external evidence or engineering validation performed by script.'},ensure_ascii=False,indent=2),encoding='utf-8')
+    (out/'audit.json').write_text(json.dumps({'structural_validation':'passed','warnings':warnings,'xlsx_generated':xlsx,'cost_research_status': 'incomplete' if effective_coverage(d)['gaps'] or any('unresolved domestic price' in w for w in warnings) else 'declared_evidence_complete','effective_coverage':effective_coverage(d),'note':'No external evidence or engineering validation performed by script.'},ensure_ascii=False,default=str,indent=2),encoding='utf-8')
     print('Generated',out,'; XLSX:',xlsx,'; warnings:',len(warnings)); return 0
 
 if __name__=='__main__': sys.exit(main())

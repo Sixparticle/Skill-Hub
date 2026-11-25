@@ -1,7 +1,7 @@
 {
   "project": {
     "name": "",
-    "version": "1.1",
+    "version": "1.2",
     "date": "",
     "market": "",
     "currency": "CNY",
@@ -14,7 +14,10 @@
     "sourcing_strategy": "",
     "cost_market": "CN",
     "decision_summary": "",
-    "selected_route_id": ""
+    "selected_route_id": "",
+    "skill_schema": "1.2",
+    "price_research_access": "",
+    "price_access_limit": ""
   },
   "requirements": [],
   "sources": [],
@@ -37,5 +40,8 @@
   "routes": [],
   "savings": [],
   "stages": [],
-  "supplier_search": []
+  "supplier_search": [],
+  "breakdowns": [],
+  "price_searches": [],
+  "mechanism_search": []
 }

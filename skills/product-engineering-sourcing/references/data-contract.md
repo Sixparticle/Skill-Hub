@@ -31,3 +31,11 @@
 - stages: `stage,scope,low,base,high,basis,gate`（阶段独立增量人民币预算、null未知；P0/EVT/DVT/PVT按实际适用性；不与one_time重复累计）。
 - supplier_search: `area,queries,coverage,gaps` 数组，记录实际本地搜索及扩围依据。
 - `audit` 增加 `complexity_review`、`cost_review`（结论及缺口）。脚本检查结构与声明的市场/渠道，不验证网页真实性、技术可行性或报价。
+
+## V1.2 必填扩展
+- project: `skill_schema: "1.2"`（区别于项目version）；`price_research_access` 为 available/limited/unavailable，limited或unavailable写 `price_access_limit` 真实限制。
+- 独立材料costs行增加 `procurement_type`（standard/custom/mixed/raw/process）、`classification_reason`、`spec`。E5有金额时 `assumption` 必填。仍用原costs字段，父采购行只计一次。
+- `breakdowns`：每个custom/mixed及E4材料采购行必有一项；`cost_id, method(build_up/market_benchmark), scope, reconciliation, inputs`。inputs每行 `id,name,kind(standard/raw/process/service/allowance/specialist_margin),spec,quantity,unit,currency,low,base,high,grade,source_ids,basis,assumption,input_calculation`。数量为一个采购组件的用量，low/base/high为该输入单位价格。非标必须包含standard/raw、process/service、且一行specialist_margin（可未知；若已含且不再增加须解释0）；allowance为其他明确损耗/情景成本。E1–E4输入必须有对应等级合格国内证据，E4仅允许透明的输入单价换算并填input_calculation；E5非空金额写assumption。market_benchmark以独立整件采购价格为BOM、拆解作对照；build_up各情景父单价等于所有输入小计，未知传播（null），允许E4或E5，禁止把直接价格标签E1–E3用于加总模型。E4父行必须build_up。内部成本（不含专业厂增量利润）和利润单列，不加到整机BOM。
+- `price_searches`：目标 `cost_id,input_id`（整件行input_id为null；否则为拆解输入ID）；`channel`（wholesale/manufacturer/vertical/domestic_retail/process_market/public_disclosure）、`stage`（exact/comparable/input）、`venue,query,date,outcome(evidence/lead/no_match/blocked/unavailable),detail,source_ids`。所有standard/raw/process整件行和standard/raw/process/service输入必有日志；E1–E4需有实际证据日志对应来源；E5或standard整件E4在可用/受限时至少三类国内渠道及exact和comparable，完全不可用时有真实障碍日志。查询可共享但每个目标要有映射，禁止编造日志。
+- `mechanism_search`：`principle,query,result,screening,source_ids`，记录不同底层原理的实际检索与筛选；锁定路线的项目说明限定范围。
+- 新脚本 `--check-only` 先检查强制项；错误须修正或明确实际阻碍后重跑。有效覆盖按独立BOM金额计算：E1–E3按整件金额，E4按可追溯输入金额乘每台组件数量（封顶父成本），E5不计。未知成本单列，分母为已知预算。覆盖未达建议目标或标准件未获可比价时标记不完整，不虚构价格。
