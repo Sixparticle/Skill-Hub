@@ -6,7 +6,7 @@ Codex Cloud、Dots 云电脑和其他 Agent 共用的私有 Skills 仓库。
 
 | Skill | 用途 |
 | --- | --- |
-| [social-product-trend-research](.agents/skills/social-product-trend-research/SKILL.md) | 从 YouTube、Reddit 和 Facebook 发现产品形态，判定社媒热度，并核验 Amazon US 在售与销量。 |
+| [social-product-trend-research](.agents/skills/social-product-trend-research/SKILL.md) | 从 YouTube、Reddit、Facebook 和 TikTok 的公开社媒内容发现产品形态，判定社媒热度，并核验 Amazon US 在售与销量。 |
 
 ## 在云端使用
 

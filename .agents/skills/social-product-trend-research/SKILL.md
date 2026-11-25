@@ -1,11 +1,11 @@
 ---
 name: social-product-trend-research
-description: 用 Treg 采样 YouTube、Reddit 和 Facebook，把社媒讨论归并到具体产品形态，核查「正在升温」「持续热门」，并用联网搜索、卖家精灵和西柚洞察核验 Amazon US 在售与销量。用于社媒选品灵感、热点周报、历史样本回审和该工作流的预算测算。
+description: 用 Treg 采样 YouTube、Reddit、Facebook 和 TikTok 的公开社媒内容，把社媒讨论归并到具体产品形态，核查「正在升温」「持续热门」，并用联网搜索、卖家精灵和西柚洞察核验 Amazon US 在售与销量。用于社媒选品灵感、热点周报、历史样本回审和该工作流的预算测算。
 ---
 
 # 社媒热门产品方向调研
 
-给团队提供可复查的选品灵感。每条线索以具体产品形态为单位，带上社媒证据、热度判定和已核实的亚马逊美国站现状。默认覆盖 Beauty & Personal Care、Home & Kitchen、Health & Household、Sports & Outdoors，按本期近 7 天取样。用户指定的类目、平台、站点、时间和预算优先。
+给团队提供可复查的选品灵感。每条线索以具体产品形态为单位，带上社媒证据、热度判定和已核实的亚马逊美国站现状。默认覆盖 Beauty & Personal Care、Home & Kitchen、Health & Household、Sports & Outdoors，按本期近 7 天取样。TikTok 只采公开社媒内容，排除 TikTok Shop 商品、订单和销量数据。用户指定的类目、平台、站点、时间和预算优先。
 
 ## 按任务读取
 
