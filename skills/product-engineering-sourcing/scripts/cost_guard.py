@@ -23,7 +23,7 @@ def amount(r, s='base'):
 
 def gate(d, errors, warnings, valid_price):
     p=d['project']; market=p.get('cost_market'); access=p.get('price_research_access')
-    if p.get('skill_schema')!='1.2': errors.append('project.skill_schema must be 1.2; migrate old projects explicitly')
+    if p.get('skill_schema') not in ('1.2','1.3'): errors.append("project.skill_schema must be '1.2' or '1.3'; migrate old projects explicitly")
     if access not in ('available','limited','unavailable'): errors.append('project.price_research_access required')
     if access in ('limited','unavailable') and not p.get('price_access_limit'): errors.append('document actual price access limits')
     src={r['id']:r for r in d.get('sources',[]) if r.get('id')}
@@ -119,7 +119,7 @@ def metrics(d):
     models={m['cost_id']:m for m in d.get('breakdowns',[])}
     total=direct=supported=Decimal(0); unknown=[]; gaps=[]; standards=[]
     for r in d.get('costs',[]):
-        if r.get('category')!='material' or r.get('included_in'): continue
+        if r.get('category')!='material' or r.get('included_in') or r.get('accounting')=='alternative': continue
         cid=r['id']; v=amount(r); q=money(r['quantity']); grade=r['grade']; ev=Decimal(0)
         if r.get('procurement_type')=='standard': standards.append({'cost_id':cid,'grade':grade,'base_total':v,'direct_price':grade in ('E1','E2','E3') and v is not None})
         if v is None: unknown.append(cid); gaps.append({'cost_id':cid,'unsupported_amount':None}); continue

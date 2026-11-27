@@ -39,3 +39,29 @@
 - `price_searches`：目标 `cost_id,input_id`（整件行input_id为null；否则为拆解输入ID）；`channel`（wholesale/manufacturer/vertical/domestic_retail/process_market/public_disclosure）、`stage`（exact/comparable/input）、`venue,query,date,outcome(evidence/lead/no_match/blocked/unavailable),detail,source_ids`。所有standard/raw/process整件行和standard/raw/process/service输入必有日志；E1–E4需有实际证据日志对应来源；E5或standard整件E4在可用/受限时至少三类国内渠道及exact和comparable，完全不可用时有真实障碍日志。查询可共享但每个目标要有映射，禁止编造日志。逐件补价沿用现有字段。用 `price_detail` 和 `basis` 记录SKU、实际订购量、适用档、包装、可供数量或交期、税运及已涵盖工序。用 `input_calculation` 留模型换算。未核实的目录牌价用 `lead`，按[国内补价专项](cost-research.md#国内补价专项)处理。
 - `mechanism_search`：`principle,query,result,screening,source_ids`，记录不同底层原理的实际检索与筛选；锁定路线的项目说明限定范围。
 - 新脚本 `--check-only` 先检查强制项；错误须修正或明确实际阻碍后重跑。有效覆盖按独立BOM金额计算：E1–E3按整件金额，E4按可追溯输入金额乘每台组件数量（封顶父成本），E5不计。未知成本单列，分母为已知预算。覆盖未达建议目标或标准件未获可比价时标记不完整，不虚构价格。
+
+## V1.2.2 opt-in price evidence records
+
+Set `project.price_evidence_protocol: "1.2.2"` on a project to require a structured record on each E1–E4 evidence source. Older 1.2 records continue through the original gate without silent conversion. The structured record supplements the original URL, classification, supports, limits, and price detail. It is verified against declared conditions only. Reviewers still open the source.
+
+- All prices: `record_type, sku, unit, unit_price, currency, tax_status, logistics`. `record_type` by E1/E2/E3/E4 is `quote / bulk_sku / comparable_bulk / input_rate`. `tax_status` is `included/excluded/unknown`; note pending normalization wherever the rate feeds a budget. The price must be a number and positive. Currency must match the project.
+- E1–E3: additionally record `order_qty, tier_min, tier_max` (`null` allowed for open-ended), `moq, increment, supply`. `supply.type` can be `stock` with physical `qty`, `published_lead` with the page's fulfillment/lead-time statement (never classify advertised total supply as stock), or `confirmed` with quote basis. E2 cannot claim an exact usable price when fulfillment is unavailable, only implied or below the order. E3 may leave increment null if the listing omits it and increment_note records the gap. E3 also needs `comparison_limits`.
+- E4: record `rate_scope` and `conversion`, and continue using the per-input formula. This supplement verifies existence/shape of the calculation trail. It does not adjudicate conversions, whether a reseller will split a pack, or whether a price covers the stated machine cycle.
+- The report shows cost evidence coverage, sourcing gaps and a stage decision up front. Links to sources stay accessible when opened from disk. Optional `research_rounds` and `cost_research_followups` render below the coverage table. Keep artifact completeness, cost evidence status and engineering readiness separate.
+
+## V1.3 候选—证据—成本链路
+
+`project.skill_schema: "1.3"` 启用本章校验；`"1.2"` 项目继续按原规则运行，脚本提示迁移而不报错。新字段全部可选，未填写的组件按旧口径处理；显式迁移指改写 skill_schema 并为关键组件补齐链路字段，逐件补齐过程记入项目 version 说明。
+
+- components.options 每项新增可选字段：`id`（组件内唯一，如 `C12-abs`，供成本行反向引用）；`task_refs`（该候选对应的要求/约束ID数组）；`conditions`（工况与证据适用性：接触/承载/失效方式、与产品实际条件的差异、待实测项）；`boundary`（比较边界：功能范围、采购规格、批量、验收标准、税运）；`screening`（对象：`status` 为 `retained` 已比较保留 / `eliminated` 已淘汰 / `pending` 尚未完成同口径比较 / `withdrawn` 已撤回，`note` 记已知与待验证、淘汰或撤回理由；硬门槛淘汰必须给理由）；`selected`（布尔，每组件至多一个，推荐应与之一致）；`cost_refs`（该候选自己的成本行ID数组）或 `shared_cost_note`（与选定配置共用共同输入的说明及复用依据）；`abs_exclusion_reason` 只在组件级记录（见下）。
+- costs 新增可选字段：`option_id`（引用所属候选的 option id）与 `accounting`（`bom`=基准采购账，默认；`alternative`=互斥候选的独立账本，不进入基准BOM合计与覆盖率分母）。同一组件互斥候选分开建账：至多一个候选的成本行计 `bom`；`alternative` 行的拆解与查价照常完整记录。保留候选的成本引用既可指向自己的账本行，也可与选定配置共用 BOM 行并在 `shared_cost_note` 说明。
+- savings 新增可选字段：`status`（`active`/`withdrawn`，默认 active）；`withdrawn_reason`（撤回理由，withdrawn 必填，撤回记录保留可追溯且不再作为议价抓手展示）；`alternative_cost_id`（替代配置成本行ID，填写后脚本按两侧基准单价×数量复算差额）；`estimate_basis`（无替代成本行时必填：工程假设、口径与待核条件）；`boundary`（两侧对齐的边界说明）。active 且 delta_base 非空时：有 alternative_cost_id 必须复算一致；无则必须给 estimate_basis，报告显示为条件性估算差额而非已核节省；引用的成本行基准价未知时不得写成节省额。
+- project.preferences：`{"material": {"plastic": "普通ABS", "active": true, "scope": "…", "basis": "…"}}` 或 null。active 时拟用塑料的组件应包含普通ABS候选；证据支持排除时在该组件记 `abs_exclusion_reason`，脚本对缺失项提示，人工审核必须复核；未启用时评估次序由产品需求与证据决定。
+- 组件级的 `abs_exclusion_reason` 说明该组件为何不评估普通ABS（如需透光、耐温或已有证据过硬门槛）；候选级淘汰理由仍写在 `screening.note`。
+- 脚本在 cost-summary 与报告首屏输出候选比较就绪度摘要（保留/淘汰/待比较候选数、撤回差额数、缺成本引用候选）；结构校验通过后，证据是否真正适用、候选是否漏查仍由审核者判断。
+
+### 模型证据复核
+
+完成脚本校验后，模型将影响选型、成本差额或供应商推荐的关键结论逐条记入 `audit.evidence_review` 数组。每条包含 `conclusion`（复核后的结论）、`status`（`supported` 证据支持、`conditional` 条件性、`unresolved` 未解决）、`applicability`（原始证据支持的部分与适用工况或采购条件）和 `source_ids`（现有来源 ID；没有来源时用空数组）。`supported` 至少引用一条来源；`conditional` 和 `unresolved` 必填 `gap`（证据缺口）和 `next_step`（待询价或待实测事项及改判条件）。
+
+HTML 与生成的 `audit.json` 分列脚本校验和模型证据复核。旧项目缺少该数组或数组为空时，显示「待复核」，仍可生成报告。脚本检查复核记录的字段和引用，证据对产品是否适用由模型核对原材料后判断。
