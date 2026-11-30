@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$title</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f4ef;
+      --card: #fffefa;
+      --text: #192824;
+      --secondary: #496057;
+      --rule: #d9e1d9;
+      --green: #155944;
+      font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+      font-synthesis: none;
+      line-height: 1.65;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--text); }
+    a { color: var(--green); text-underline-offset: .19em; overflow-wrap: anywhere; }
+    a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid #117355;
+      outline-offset: 3px;
+    }
+    h1, h2, h3, p, figure, dl { margin: 0; }
+    h1 { font-size: clamp(1.8rem, 4.5vw, 3.15rem); line-height: 1.22; letter-spacing: -.035em; text-wrap: balance; }
+    h2 { font-size: clamp(1.18rem, 2.4vw, 1.48rem); line-height: 1.35; letter-spacing: -.018em; }
+    h3 { font-size: 1rem; line-height: 1.45; }
+    code { overflow-wrap: anywhere; }
+    .hero { color: #f7fcf8; background: #16362d; border-bottom: 4px solid #92c5a0; }
+    .hero-inner, .layout { width: min(1160px, 100% - 48px); margin-inline: auto; }
+    .hero-inner { padding-block: clamp(2rem, 5.3vw, 4.1rem); }
+    .hero-meta { color: #cbe4d3; font-size: .88rem; font-weight: 650; margin-bottom: .7rem; }
+    .lead { max-width: 62ch; color: #e4eee7; margin-top: .85rem; font-size: 1.04rem; }
+    .status { display: inline-block; border-radius: 5px; margin-top: 1.15rem; padding: .18rem .62rem; font-size: .82rem; font-weight: 750; }
+    .status-verified { color: #123e2d; background: #d8ebd8; }
+    .status-pending { color: #5a3709; background: #ffe9bb; }
+    .layout { display: grid; grid-template-columns: 174px minmax(0, 1fr); align-items: start; gap: 30px; padding-block: 29px 58px; }
+    nav { position: sticky; top: 24px; display: grid; gap: .44rem; align-content: start; padding-top: .5rem; }
+    nav a { width: fit-content; color: var(--secondary); font-size: .9rem; font-weight: 640; padding: .21rem .12rem; }
+    nav a:hover { color: var(--green); }
+    main { display: grid; gap: 16px; min-width: 0; }
+    section {
+      display: grid;
+      gap: 1rem;
+      scroll-margin-top: 20px;
+      border: 1px solid var(--rule);
+      border-radius: 12px;
+      background: var(--card);
+      padding: clamp(1rem, 2.75vw, 1.85rem);
+      min-width: 0;
+    }
+    .note, dt, .subtle { color: var(--secondary); font-size: .88rem; }
+    p, dd, figcaption, td { overflow-wrap: anywhere; }
+    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 8px; }
+    .facts > div { min-width: 0; border: 1px solid #e1e6dd; border-radius: 8px; background: #f3f6ef; padding: .58rem .75rem; }
+    dd { margin: .16rem 0 0; }
+    .facts dd { font-size: .98rem; font-weight: 700; }
+    .number { font-variant-numeric: tabular-nums; }
+    .plain-list { margin: 0; padding-left: 1.2rem; }
+    .plain-list li + li { margin-top: .26rem; }
+    .gallery, .chain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .tile { min-width: 0; border: 1px solid var(--rule); border-radius: 9px; overflow: hidden; background: #fff; }
+    .tile-copy { padding: .78rem .88rem; }
+    .tile-copy > * + * { margin-top: .35rem; }
+    .tile img { display: block; width: 100%; object-fit: contain; }
+    .frame img { height: clamp(185px, 23vw, 300px); background: #202824; }
+    .product img { aspect-ratio: 5 / 4; background: #f0f2ed; }
+    .identity .subtle { display: block; margin-bottom: .2rem; }
+    .identity code { display: block; margin-top: .28rem; color: var(--secondary); font-size: .77rem; }
+    .pending { border-inline-start: 3px solid #a96527; padding-block: .5rem; padding-inline-start: .85rem; background: #fbf5e8; }
+    details { border-top: 1px solid var(--rule); padding-top: .7rem; min-width: 0; }
+    summary { cursor: pointer; font-weight: 680; color: var(--green); width: fit-content; }
+    details .table-scroll { margin-top: .72rem; }
+    .table-scroll { max-width: 100%; overflow: auto; border: 1px solid var(--rule); border-radius: 8px; }
+    table { border-collapse: collapse; width: 100%; text-align: start; font-size: .86rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: .58rem .66rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--rule); }
+    th { font-weight: 680; background: #eef3ec; white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    .focus-row td { background: #e6f1e6; font-weight: 670; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+    @media (max-width: 780px) {
+      .layout { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 13px; }
+      nav { position: static; display: flex; flex-wrap: wrap; gap: .18rem .9rem; }
+      nav a { padding-block: .25rem; }
+    }
+    @media (max-width: 510px) {
+      .hero-inner, .layout { width: calc(100% - 24px); }
+      .chain { grid-template-columns: minmax(0, 1fr); }
+      .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .frame img { height: 176px; }
+      th, td { padding-inline: .5rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <p class="hero-meta">$meta</p>
+      <h1>$title</h1>
+      $lead
+      <p class="status $status_css">$status</p>
+    </div>
+  </header>
+  <div class="layout">
+    <nav aria-label="报告目录">
+      <a href="#selection">视频筛选依据</a>
+      <a href="#content">视频内容拆解</a>
+      <a href="#verification">挂车核对</a>
+      <a href="#store">店铺主营</a>
+      <a href="#coverage">数据覆盖范围</a>
+    </nav>
+    <main>
+      <section id="selection" aria-labelledby="selection-heading">
+        <h2 id="selection-heading">视频筛选依据</h2>
+        $selection
+      </section>
+      <section id="content" aria-labelledby="content-heading">
+        <h2 id="content-heading">视频内容拆解</h2>
+        $content
+      </section>
+      <section id="verification" aria-labelledby="verification-heading">
+        <h2 id="verification-heading">挂车商品与卖家核对</h2>
+        $verification
+      </section>
+      <section id="store" aria-labelledby="store-heading">
+        <h2 id="store-heading">店铺热卖与主营</h2>
+        $store
+      </section>
+      <section id="coverage" aria-labelledby="coverage-heading">
+        <h2 id="coverage-heading">数据覆盖范围</h2>
+        $coverage
+      </section>
+    </main>
+  </div>
+</body>
+</html>

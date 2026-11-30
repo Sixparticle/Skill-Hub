@@ -8,6 +8,7 @@ Codex Cloud、Dots 云电脑和其他 Agent 共用的私有 Skills 仓库。
 | --- | --- |
 | [social-product-trend-research](skills/social-product-trend-research/SKILL.md) | 从 YouTube、Reddit、Facebook 和 TikTok 的公开社媒内容发现产品形态，判定社媒热度，并核验 Amazon US 在售与销量。 |
 | [product-engineering-sourcing](skills/product-engineering-sourcing/SKILL.md) | 从实体产品概念开展技术拆解、材料工艺选型、成本BOM、供应商调查、询价与样品验证规划，生成HTML及配套数据。 |
+| [tiktok-shop-video-research](skills/tiktok-shop-video-research/SKILL.md) | 查找和复查 TikTok Shop 带货视频，跨来源核对挂车商品与卖家，分析店铺主营并生成 HTML 报告。 |
 
 ## 在云端使用
 
