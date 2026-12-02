@@ -1,35 +1,84 @@
 # 分平台采样策略
 
-在[共用采样规则](collection.md)下，按使用场景选择各平台的发现入口。先筛实物展示和可能用实体解决的使用问题，再核对值得追查的内容。将发现样本与固定对照分别记录，使用实际可核实的日期、排序和分页范围。
+按[共用采样规则](collection.md)及[类目采样入口表](category-entry-map.md)选场景。平台随候选的证据缺口选用。每个入口先验第一页，记录实际窗口、排序、页深和取证用途。各平台均按[同一热度标准](hotness.md)核算。
 
 ## TikTok
 
-重点看**公开视频里的实物和真实使用场景**，优先看高互动的达人带货、使用演示、前后对比、临时做法和自制改造。按同类视频、相近发布后时长比较播放量，辅看分享和评论。公开话题榜的排名适用于话题，单条视频的表现按视频自身数据核对。 [TikTok 趋势说明](https://ads.tiktok.com/resources/help/article/how-to-use-trends?lang=en) · [商业内容标识](https://support.tiktok.com/en/business-and-creator/creator-and-business-accounts/promoting-a-brand-product-or-service)
+用于近期实物发现及已知形态的补证。优先筛真实使用、前后对比、临时做法和自制改造。播放、分享和评论帮助定位内容，观察可见的品牌合作、同素材及同一推广线索。采样限公开社媒视频及评论，排除 TikTok Shop 商品、订单和销量。 [TikTok 趋势说明](https://ads.tiktok.com/resources/help/article/how-to-use-trends?lang=en) · [商业内容标识](https://support.tiktok.com/en/business-and-creator/creator-and-business-accounts/promoting-a-brand-product-or-service)
 
-- **发现。** 用 `anyapi.tiktok.trending_hashtags` 按任务市场和可用的榜单周期查宽话题，默认 `region=US`、`period=7`，先从跨行业宽话题和不同使用场景取样，按实际返回的覆盖记录。用 `tikhub.tiktok.hashtag.videos` 按数字 `challengeID` 查话题视频。只有话题名时，先用 `tikhub.tiktok.hashtag.detail` 解析 ID。话题覆盖有限时，改从垂直达人的近期公开视频筛选。仍有缺口时，用 `tikhub.tiktok.search.videos` 查宽场景或泛话题，标为降级发现。
-- **固定对照。** 用 `tikhub.x.tiktok-app-v3-fetch-user-post-videos` 固定公开创作者账号，保存账号 ID 或用户名、排序、地区和页深。按实际发布时间取近期视频，合格内容都纳入固定样本。
-- **取证。** 用 `tikhub.tiktok.video.detail` 按视频 ID 核对作者、发布时间和可得互动。查看公开画面或讲解，也可用 `scrapecreators.x.v1-tiktok-video-transcript` 查可用字幕。记录画面中的实物、使用难题或临时做法及对应证据。按需读 `tikhub.tiktok.video.comments`。记录可见的付费合作、同素材或同一推广线索，形态无法确认时留待观察。采样限于公开视频及评论，排除 TikTok Shop 商品、订单和销量数据。
+- **发现。** 优先用 `tikhub.x.tiktok-app-v3-fetch-user-post-videos` 看垂直创作者的近期作品，或用 `tikhub.tiktok.search.videos` 查「具体场景＋动作或障碍」，例如用 `tent setup` 搭配 `no space`。筛原视频里实际展示的物件、用法和问题。通用话题榜 `anyapi.tiktok.trending_hashtags` 可补场景线索。话题名用 `tikhub.tiktok.hashtag.detail` 的 `tag_name` 解析，再用 `tikhub.tiktok.hashtag.videos` 的 `challengeID` 查视频，按当次目录说明核实。
+- **校验与备用。** `tikhub.tiktok.search.videos` 历史实测的视频位于 `data.search_item_list[].aweme_info`，同层 `aweme_list` 可以为空。按实际正文层级抽验 `aweme_id`、`create_time` 和 `author.unique_id`。同一记录的 `author.follower_count` 及 `statistics.play_count`、`digg_count`、`comment_count`、`share_count` 按实际键读取。原值为 0 时保留 0，缺值留空。把字段来源随样本留档。若目录未提供 `fields` 或 `max_items`，先保存原始响应，再本地提取摘要。有视频 ID 可转详情核实，搜索失效可转垂直账号近期作品或定位公开原页。
+- **固定对照。** 固定公开账号的 ID 或用户名、入口、排序、地区及页深。用实际发布时间划窗，将所有符合采样口径的去重内容计入分母。
+- **取证。** 用 `tikhub.tiktok.video.detail` 核实作者、日期、互动和可检视的实物细节。按需用 `scrapecreators.x.v1-tiktok-video-transcript` 查可用字幕，或用 `tikhub.tiktok.video.comments` 补具体体验。记录关联原视频和可定位的画面、字幕或文案。
 
 ## Reddit
 
-重点读**垂直社区的主帖和讨论串**，优先读具体使用场景里的求助、反复遇到的麻烦、体验反馈、比较及改造做法。票数和评论数帮助挑选值得读的帖子，产品证据来自具体的使用、比较或求购内容。 [Reddit 社区与讨论](https://redditinc.com/policies/reddit-rules) · [社区帖子接口](https://getanyapi.com/api/reddit/subreddit-posts)
+用于发现具体任务、痛点、使用体验、缺陷、替代方案及未满足需求。此类研究优先单独检索评论正文，同时保留帖子搜索。帖子搜索须结合场景社区列表、相关帖评论树或其他适用来源。只有帖子搜索可用时，先把结果记为待核线索并报告缺口。 [Reddit 搜索说明](https://support.reddithelp.com/hc/en-us/articles/19695647891988-How-does-Reddit-search-work)
 
-- **发现。** 用 `anyapi.reddit.subreddit_posts` 读相关社区的 `sort=hot`，或用 `sort=top`、`timeframe=week` 取本周靠前的帖子。按原帖发布时间核对实际窗口。周榜不可用时可用同社区的 Hot 或近期帖，说明实际排序和覆盖。列表取数受限时可用 `tikhub.x.reddit-app-fetch-subreddit-feed` 的 `HOT` 或 `NEW`。
-- **固定对照。** 用同一批社区的 `sort=new`，固定页深并留存原帖日期和去重 ID。
-- **取证。** 按原帖链接用 `scrapecreators.x.v1-reddit-post-comments` 补读必要评论，用 `scrapecreators.reddit.search.posts` 按候选产品词补查。评论者可提供具体证据，独立发帖者和日期覆盖按原帖核算。交叉发布追到原帖，按同源证据规则归并。
+### 选社区和组查询
+
+先拆出目标对象及同义词、目标人群、具体任务、使用场景、问题和失败表现、现有做法、替代或临时办法，以及可能推翻初步判断的搜索词。优先从人群、任务和场景相关的 Subreddit 开始，也可从已核实的讨论回溯相关社区。
+
+同一个问题分别用多组简短的口语查询。已知形态可用产品别名配一个问题表达，例如 `spin scrubber` 搭配 `returned it`。形态未知时查任务或障碍，例如 `cleaning bathtub` 搭配 `bending over`。用 `I wish`、`annoying`、`too bulky` 找未满足条件，用 `keeps breaking`、`doesn't work` 找失败，用 `alternative to`、`ended up using`、`workaround`、`made my own` 找替代。短语、布尔和社区限定按各入口已核实的语法使用。
+
+### 检索与取数
+
+| 入口 | 用法 |
+|---|---|
+| 社区帖子列表 | 用 `anyapi.reddit.subreddit_posts` 取近期帖或用 `sort=top`、`timeframe=week` 筛周榜。周榜受限时用可用的 `hot` 或近期列表，也可用 `tikhub.x.reddit-app-fetch-subreddit-feed` 的 `HOT` 或 `NEW`。记录实际排序和原帖发布时间。 |
+| 帖子关键词与社区定向搜索 | 用 Reddit 的 Posts 或社区内搜索，也可用 `scrapecreators.reddit.search.posts` 的 `filter=posts`。社区限定后抽查结果实际所属的 Subreddit。 |
+| 独立评论关键词搜索 | 用 Reddit 搜索结果的 Comments 标签查全站或所选社区。Treg 可给 `scrapecreators.reddit.search.posts` 传 `query` 和 `filter=comments`，或给 `tikhub.x.reddit-app-fetch-dynamic-search` 传 `query` 和 `search_type=comment`。抽验结果确为评论正文，并能定位所属主帖。 |
+| 指定帖内的评论树 | 按主帖链接在帖内查找，或给 `scrapecreators.x.v1-reddit-post-comments` 传 `url`。也可给 `tikhub.x.reddit-app-fetch-post-comments` 传 `post_id=t3_<id>`。TikHub 首包的 `data.postInfoById` 为空时，先核对前缀、ID 和帖子状态。按返回游标补必要分支。 |
+| 外部或语义搜索 | 使用 Google `site:reddit.com` 定位原帖或评论。若有获准且能返回原文链接的语义搜索入口，可用较完整的自然语言描述任务及场景。 |
+
+按当期目录核对接口能力、获准用途、参数和费用。先查一页并抽验结果类型、正文、原帖归属、日期及分页，再扩大。先用相关性排序定位，再按缺口试最新或其他适用排序和时间范围。上述两个接口的评论模式按评论的实际发表日期筛选。`timeframe` 和 `time_range` 分别用于各自的帖子模式。分别核对主帖和评论日期，按当期窗口记录用途。 [Reddit 搜索语法](https://support.reddithelp.com/hc/en-us/articles/19696541895316-Available-search-features) · [Reddit 排序说明](https://support.reddithelp.com/hc/en-us/articles/19695706914196-What-filters-and-sorts-are-available) · [TikHub 搜索接口](https://docs.tikhub.io/369454687e0) · [Google 搜索语法](https://support.google.com/websearch/answer/2466433)
+
+### 调整、复查与停搜
+
+- 帖子相关性低时，用入口支持的精确短语、布尔运算或社区限定重查，并行检索独立评论。仍不足时，可切换到获准的外部或语义搜索。逐条按实际任务、场景和语义判断相关性。
+- 评论结果少时，先减少必选词或改用同义词和口语，再换相关社区或扩大许可窗口，也可展开相关帖的评论树。扩大后按实际日期和用途留档。单次无命中只反映当次查询的覆盖。
+- 从已核实的命中提取用户术语、产品名、问题表达、场景、替代方案和社区，用于下一轮查询。主动找满意体验、反例和实际解决问题的现有做法，例如结合形态查 `works well` 或 `no issues`。
+- 以每次请求新增的有效证据数衡量产出率，证据须经回溯、去重且与研究问题相关。按入口记录实际覆盖、请求数和有效证据数。关键问题已有充分覆盖、连续几轮仅有少量新增有效证据或达到当次预算时结束。保持相关性标准，报告实际停搜原因、失败或访问限制、证据缺口及未验证假设。
+
+### 回溯与留档
+
+- 高价值评论先沿永久链接核对所属主帖，并尽可能恢复父评论及相关回复。图片帖核实实物和操作。搜索片段、AI 摘要、形态待核的图片和缺上下文的评论留作待核线索。
+- 在许可范围内留存必要原文、主帖及评论的永久链接、Subreddit、各自发布日期、Post ID、Comment ID、可得的父评论 ID 与用于去重的公开作者标识。记录场景、具体问题、失败原因或待核处、已尝试的办法、替代方案，以及证据直接支持或反驳的判断。将用户自述与研究推断分别注明。
+- 以 ID 或规范链接去重并追溯交叉发布、转载及重复引用。分别核算独立作者和独立讨论串。同一作者的多条评论可以补细节，作者计数按同一人归并。
+- 取数和留存前核对 Reddit 及服务商的数据访问、使用、商业许可和删除政策。只使用本次用途获准的渠道和当前可访问的公开内容，遵守访问限制。发现已删除、被移除或无权访问的内容时，将其从证据和报告中移除，并按适用政策清理留档副本。缓存与旧回包不得用于恢复该内容。 [Reddit 数据使用政策](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) · [Reddit 删除规则](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki)
+
+### 固定对照与热度
+
+固定对照沿用同批社区的 `sort=new`，固定入口与页深，保留原帖 ID、时间、内容形式和可比覆盖。关键词搜索和评论树按发现或补证留档。评论可用于定位主帖和补充定性证据，方向收录按[现有标准](collection.md#单源补查与收录标准)。热度的独立发帖者及日期按合格原帖计，符合本期规则的同形态评论可补具体证据作者。 [热度计数口径](hotness.md#计数前复核)
 
 ## YouTube
 
-重点看**垂直频道的长视频教程、场景演示、改造和实测**，从章节、字幕或画面确认使用过程、实际难题和涉及的实物。官方 `mostPopular` 接口当前聚焦音乐、电影和游戏榜。消费品发现以垂直频道为主。 [YouTube API 变更记录](https://developers.google.com/youtube/data/revision_history) · [Shorts 播放口径](https://support.google.com/youtube/thread/333869549?hl=en&msgid=359301754)
+默认回答设计与使用问题。已验证的垂直频道也可用于发现，从近期长视频或 Shorts 筛横评、安装、教程、失败经验和场景演示。按同频道、同形式和相近发布后时长参考播放量。 [YouTube API 变更记录](https://developers.google.com/youtube/data/revision_history) · [Shorts 播放口径](https://support.google.com/youtube/thread/333869549?hl=en&msgid=359301754)
 
-- **发现。** 从相关频道近期的 `Videos` 内容挑选横评、安装、教程和场景演示。按同频道、同形式和相近发布后的时长看播放表现。频道覆盖不足时，用 `tikhub.youtube.search.videos` 按宽场景补采，例如 `type=video`、`upload_date=this_week`，以实际日期入窗。
-- **固定对照。** 用 `tikhub.youtube.channel.videos` 取常规视频，用 `tikhub.x.youtube-web-v2-get-channel-shorts` 取同频道 Shorts。按平台提供的内容形式分别取样和比较。Shorts 用于发现时，在 Shorts 样本中筛选。
-- **取证。** 按视频 ID 用 `tikhub.x.youtube-web-v2-get-video-info` 核对日期和互动，按需用 `scrapecreators.x.v1-youtube-video-transcript` 查可用字幕。记录能确认产品、使用难题或改造办法的章节或视频时间点。发布时间仍无法核实的 Shorts 留作线索。
+### 定向设计取证
+
+先写下要回答的问题，再用 `tikhub.youtube.search.videos` 搜形态或场景搭配取证词。保留实际日期范围、视频类型和排序，按原视频日期判入窗。
+
+| 取证任务 | 查询词举例 | 核对细节 |
+|---|---|---|
+| 安装与收折 | `difficult to set up`、`how to fold` | 使用空间、操作步骤、失败点和适用规格 |
+| 改造与实测 | `DIY`、`modified`、`test` | 实际改了哪一步、测试条件、产品结构可否迁移 |
+| 失败、退货或前代缺陷 | `broke`、`returned`、`problems` | 触发条件、故障位置和具体后果 |
+| 长期回访 | `after 2 years`、`long-term review` | 实际使用周期、频率、损耗与使用限制 |
+| 平价对比 | `budget vs`、`affordable alternative` | 产品规格、测试条件、所在市场和价格来源 |
+
+用 `tikhub.x.youtube-web-v2-get-video-info` 核实作者、日期和互动，按需用 `scrapecreators.x.v1-youtube-video-transcript`，也可核对可访问的原视频、章节或画面。记录原链接、时间点或章节、规格、使用条件、可见商业关系和市场线索。联盟链接是商业关系线索，证据强度看实际使用及来源独立性。按实际入口核对地区参数。视频搜索曾无 `region` 或 `gl`，可从语言、使用场景和零售渠道核实市场，证据不足时留待确认。窗口外视频用于设计或符合口径的历史窗口，相邻形态标明可借鉴点及待验证条件。
+
+### 从作品建立固定频道库
+
+1. 从内容已核实的作品回溯创作者，按类目场景搜索垂直频道作为补充。抽查近期作品，核对是否持续覆盖相关使用场景、公开主体、商业属性和市场指向。
+2. 在运行目录保存少量通过复核的来源，记录频道 ID、场景、入库依据、抽查日期和作品链接、来源属性、市场线索、固定入口及采样参数。待核创作者保留为候选。产品词搜到的频道和视频留在建库或补证记录。
+3. 对选定的同批频道复取，用 `tikhub.youtube.channel.videos` 取长视频，用 `tikhub.x.youtube-web-v2-get-channel-shorts` 取 Shorts。各形式保持同一频道 ID、入口、排序、语言或市场筛选及页深。核实不到日期的 Shorts 留作线索。回包受限时可用公开频道或原视频补核，另记实际覆盖和固定样本的可比性。
 
 ## Facebook
 
-重点读**公开兴趣群组里的真实使用场景和成员互助**，从日常生活、爱好等讨论中找求助、具体麻烦、临时做法和实物互荐。群组帖子优先读主帖和能解释场景或实物用法的回复。公开主页及 Reels 可补原作者的展示，Reels 的时长按内容实际记录。 [Meta 的社群发现说明](https://about.fb.com/news/2024/10/facebook-local-tab-messenger-communities-ai/) · [公开群组帖子接口](https://getanyapi.com/api/facebook/group-posts)
+按需补查候选相关的公开社群使用问题。优先看成员求助、实际麻烦、互荐或体验反馈。 [Meta 的社群发现说明](https://about.fb.com/news/2024/10/facebook-local-tab-messenger-communities-ai/) · [公开群组帖子接口](https://getanyapi.com/api/facebook/group-posts)
 
-- **发现。** 用已有来源或 `treg.web.search` 找相关公开群组，用 `scrapecreators.x.v1-facebook-group` 核对群组 URL、名称和公开状态。用 `anyapi.facebook.group.posts` 的 `sort=TOP_POSTS` 找讨论，必要时补查 `RECENT_ACTIVITY`。入窗以原帖发布时间为准，重新活跃的旧帖可作背景。群组覆盖不足时，用 `scrapecreators.x.v1-facebook-profile-posts` 和 `scrapecreators.x.v1-facebook-profile-reels` 补采经核实的公开主页及原创 Reels。
-- **固定对照。** 对相同群组用 `sort=CHRONOLOGICAL` 取样。公开主页帖子和 Reels 分别留存入口、真实账号及分页覆盖。
-- **取证。** 用 `scrapecreators.x.v1-facebook-post-comments` 补读具体成员回复。按规范化原帖链接、帖子 ID 或视频 ID 归并主页帖子和 Reels 中的同一内容。有必要时用 `justoneapi.x.facebook-search-post-v1` 定向补查候选产品，记录实际日期和查证范围。
+- **补查公开群组。** 先查已有来源，或用 `treg.web.search` 找相关公开群组。可用 `scrapecreators.x.v1-facebook-group` 核实公开状态、群组 URL、主题和近期主帖。按当前说明给 `anyapi.facebook.group.posts` 传公开群组 `url`，先小样本看 `TOP_POSTS`，需要时补 `RECENT_ACTIVITY`。以原帖发布时间入窗，重新活跃的旧帖作背景。
+- **备用入口。** 按缺口用 `scrapecreators.x.v1-facebook-profile-posts`、`scrapecreators.x.v1-facebook-profile-reels` 补经核实的公开主页及原创 Reels，或用 `justoneapi.x.facebook-search-post-v1` 定向找公开原帖。注明实际群组或主页、样本量及未覆盖范围。
+- **固定对照与取证。** 若将群组作为固定来源，用同批群组和 `sort=CHRONOLOGICAL` 复取。公开主页帖子与 Reels 分开记录。用 `scrapecreators.x.v1-facebook-post-comments` 补可验证的具体成员反馈，同一帖或视频按规范链接、原帖 ID 及已确认的转载关系归并。
