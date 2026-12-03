@@ -28,7 +28,7 @@
 | 词 | 平台与用途 | 留档所支持的用途 |
 |---|---|---|
 | `spin scrubber` | TikTok · 已知形态补证 | 20 条入窗、16 个账号，带货较多，需逐条核实具体使用及独立性 |
-| `spin scrubber` | Reddit · 需求补证 | 找到长柄、可换刷头的明确求购。热度需按同形态原帖复算 |
+| `spin scrubber` | Reddit · 需求补证 | 找到长柄、可换刷头的明确求购。热度按同一问题的原帖和评论证据复算 |
 | `camping table` | TikTok · 已知形态补证 | 11 条入窗，可进一步核实小型、折叠及帐篷使用证据，独立作者和日期由原帖复算 |
 | `small folding camping table` | Reddit · 需求补证 | 找到一篇明确求购，约 $30 的预算参照 |
 | `folding camping table` | YouTube · 设计取证 | 20 条视频、17 个不同频道，可追查 DIY、回访、前代问题和平价对比，逐条确认形态、用途和市场 |
