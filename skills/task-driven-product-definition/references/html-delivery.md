@@ -25,7 +25,7 @@
 
 ## 4. 阅读层级与版式
 
-用标题、留白和数字层级突出「这个痛点实际妨碍什么」和「相关商品卖了多少」。推荐用一套中性色和一个强调色，系统字体，正文约 16px。桌面商品可以并排，手机按项纵向展示。数量带月份与单位，缺失状态用可读文字。同一商品重复关联多个痛点时沿用同一销量口径。
+用标题、留白和数字层级突出「这个痛点实际妨碍什么」和「相关商品卖了多少」。使用 V4 色板与系统字体，正文以 16px 为基准。桌面商品可以并排，手机按项纵向展示。数量带月份与单位，缺失状态用可读文字。同一商品重复关联多个痛点时沿用同一销量口径。
 
 ### 逐痛点区块
 
@@ -38,94 +38,25 @@
 
 默认展开有代表性的首项，并给多痛点报告快速定位入口。少数高后果情境可在前面单独链接，保持同一份证据记录。附录收录来源和长表，研究正文保持连续可读。保留打印版中应纳入的证据、对照和结论。
 
-## 5. 起手骨架
+## 5. V4 报告模板与内嵌样式
 
-以下骨架示范一个痛点及一个解法。成稿填入两种模式各自所需的章节与研究数据，增加来源区和更多痛点。商品效果、残余问题、适用条件和证据分别复用，避免形成一段难拆读的说明。
+### 生成新报告
 
-```html
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>需求研究报告</title>
-<style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#182923;--muted:#4f6259;--line:#d8e2dc;--fill:#edf5f0;--accent:#096450}
-@media(prefers-color-scheme:dark){:root{--bg:#17231d;--fg:#e6f1ea;--muted:#b1c6ba;--line:#385144;--fill:#21372a;--accent:#91e0c2}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif}
-main{max-width:1080px;margin:auto;padding:24px clamp(16px,3vw,32px) 64px}
-h1,h2,h3,h4,p{margin-block:0 .5rem}
-h1,h2,h3{line-height:1.25}
-a{color:var(--accent);text-underline-offset:3px;overflow-wrap:anywhere}
-nav{display:flex;flex-wrap:wrap;gap:.5rem 1rem;margin-block:1rem}
-summary{cursor:pointer;padding-block:.55rem;font-weight:650}
-.pain,.solution{border:1px solid var(--line);border-radius:8px;padding:12px;margin-block:12px}
-.metrics,.solutions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.metrics{background:var(--fill);padding:12px;margin-block:8px}
-.metric,.sales{margin:0}
-.metric strong,.sales strong{color:var(--accent);font-size:1.55rem;font-variant-numeric:tabular-nums}
-.solution{min-width:0;margin:0}
-.solution header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.75rem}
-.sales{text-align:right;overflow-wrap:anywhere}
-small{color:var(--muted)}
-dl{margin-block:.65rem}
-dt{font-weight:650;color:var(--muted)}
-dd{margin:0 0 .4rem}
-:target{scroll-margin-top:12px}
-@media(max-width:650px){.solutions{grid-template-columns:minmax(0,1fr)}}
-@media print{.solution{break-inside:avoid}}
-</style>
-</head>
-<body>
-<main>
-<header><h1>研究对象与任务</h1><p>写实际决定和会改判的条件。</p></header>
-<nav aria-label="报告导航"><a href="#needs">痛点与销量</a><a href="#evidence">证据与查询</a></nav>
-<section id="needs" aria-labelledby="needs-title">
-<h2 id="needs-title">逐个痛点看证据</h2>
-<p>交代本轮人数排序，并在发现严重单例时给出直达链接。</p>
-<details class="pain" id="P07" open>
-<summary>P07 · 写具体卡点</summary>
-<div class="metrics">
-<div><small>独立亲历</small><p class="metric"><strong>填人数</strong></p><small>写样本范围和受限人群。</small></div>
-<div><small>实际负担</small><p class="metric"><strong>填可观察后果</strong></p><small>写场景、频率与最低要求。</small></div>
-</div>
-<details><summary>原始亲历、共鸣与同人后续</summary><p>分别记录共鸣、重复提及和救场行为。<a href="#E14">E14</a></p></details>
-<h3>现有解法与销量</h3>
-<div class="solutions">
-<article class="solution" id="P07-product">
-<header>
-<div><small>写解决程度</small><h4>商品名称</h4><small>站点 · ASIN · 聚合口径</small></div>
-<div class="sales"><small>写月销月份和估算口径</small><p><strong>填件数或状态</strong></p></div>
-</header>
-<dl>
-<div><dt>能帮到哪一步</dt><dd>写改善的动作和实际证据。</dd></div>
-<div><dt>还剩什么问题</dt><dd>写残余影响或待查项。</dd></div>
-<div><dt>适用条件</dt><dd>写试用工况、配置或可替换条件。</dd></div>
-<div><dt>证据</dt><dd><a href="#E14">E14</a></dd></div>
-</dl>
-<p><small>价格、渠道、销量来源或查询范围。</small></p>
-</article>
-</div>
-<p><strong>还会卡在哪里</strong> 写同条件下的判断及最小改判证据。</p>
-</details>
-</section>
-<details id="evidence"><summary>证据与查询</summary><p id="E14">填可回查来源、适用范围与结果。</p></details>
-</main>
-<script>
-function revealHash(){
-  const target=document.getElementById(location.hash.slice(1));
-  if(!target)return;
-  for(let node=target;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
-  requestAnimationFrame(()=>target.scrollIntoView({block:'start'}));
-}
-window.addEventListener('hashchange',revealHash);
-window.addEventListener('load',revealHash);
-</script>
-</body>
-</html>
+1. 复制 [HTML 骨架](../assets/report-template.html)到本轮工作目录，按当前模式填写 `【…】` 并移除示例占位。保留实际内容顺序和字段。用骨架中的类名复用布局。
+2. 逐痛点复用 `.d-pain`，选项值与痛点 ID 一致。默认展开首项，其余保留折叠。商品按实际情况呈现月份及件数。查询未取得或销量不适用时，使用 `.d-sales.d-sales-missing`，以明确状态替代数字，在 `.d-lookup` 写清范围和原因。
+3. 用 `.d-secondary`、`.d-next-grid` 和 `.d-archive` 组织后续章节，保持模式模板顺序。证据用 `.d-source-record`，编号链接到实际 ID。产品图按需使用 `.product-grid`、`.product-card` 和 `.product-shot`，内嵌并保持原始比例。宽表用 `.wrap` 自身滚动。适合转为记录卡的表用 `.table-stack` 或 `.v2-table`，保留表头、行列和字段标签。`.table-stack` 用 `.field-label` 补充移动端标签，`.v2-table` 用与原列名一致的 `data-label`。`.focus-cell` 标记需要优先阅读的字段。
+4. 打印脚本会打开所有 `.d-pain` 和带 `data-print-open` 的折叠项，并恢复先前状态。对必须打印的证据、长表或查询记录，给它及其折叠祖先标记 `data-print-open`。保留锚点、下拉、折叠和打印脚本。
+5. 在 Skill 目录运行命令，把 [V4 CSS](../assets/report-v4.css) 嵌入成稿。草稿和输出是两个文件。
+
+```sh
+python scripts/embed_report_style.py "草稿.html" "输出目录/report.html"
 ```
+
+V4 使用暖灰绿页面底、深松石绿强调色、系统字体和对齐数字。沿用样式中的桌面、平板和手机断点、浅深色、键盘焦点及打印规则。有明确主题需求时，可沿用 `body[data-theme="light"]` 或 `body[data-theme="dark"]` 覆盖系统偏好。
+
+### 给已有报告换样式
+
+对已使用 V3 `.d-report` / `.d-shell` 布局的报告，直接以原 HTML 为输入运行同一命令，写入新的文件名。脚本只替换 head 内唯一一个 style 的内容。保留原文件，逐字节核对样式块之外的 HTML，包括正文、脚本、标题、元信息和资源。若旧报告的类名和 V4 组件不匹配，保留其结构，单独检查对此版式适用的 CSS。
 
 ## 6. 产品图与图表
 
@@ -144,5 +75,7 @@ window.addEventListener('load',revealHash);
 - [ ] 同一个痛点不用跨章节查现有解法和销量。每个商品的效果、残余、适用条件和证据均有单独字段。
 - [ ] 人数与严重后果各可找到。默认浏览顺序有口径，重点少数案例有直达入口，选品顺位有独立理由。
 - [ ] 能从受限人群追到最佳现售方案的实际结果、观察或推断性质及下一项改判证据。
-- [ ] 1440 / 1024 / 390 三个宽度可读，深浅色可辨，展开后图和表可离线查看，手机端关键数字无需横滑。
+- [ ] 检查 1440、1024、768、600、390、360px 的浅色版以及桌面和手机深色版。手机端保留核心判断补充说明、选择器标签与展开卡的亲历人数。图片完整，证据编号与记录正文不重叠，宽表的横向滚动仅发生在容器内。
+- [ ] 测试下拉、证据与查询锚点、父级折叠自动展开、键盘焦点和减少动态效果。离线打开时正文、图表均可读，控制台无新增错误。
+- [ ] 检查打印分页、普通表头及非粘性表列，确认应打印的折叠项已展开，打印结束后恢复浏览状态。
 - [ ] 月份、单位、ASIN 聚合口径、查询缺口和正文数字一致。证据编号可跳转并展开，章节字段齐全，无示例占位残留。

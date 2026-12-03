@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>【报告标题】</title>
+<style></style>
+</head>
+<body class="d-report">
+<main class="d-shell">
+  <header class="d-header">
+    <div>
+      <h1>【报告标题】</h1>
+      <p class="d-meta">【研究范围及取证日期】</p>
+    </div>
+    <nav class="d-route" aria-label="报告导航">
+      <a href="#pain-evidence">痛点与月销</a>
+      <a href="#selection">选品判断</a>
+      <a href="#appendix">证据与查询</a>
+    </nav>
+  </header>
+
+  <div class="d-decision">
+    <strong>【本轮决定】</strong>
+    <span>【补充判断、最强反例或验证重点】</span>
+    <a href="#selection">看改判条件</a>
+  </div>
+
+  <section class="d-workbench" id="pain-evidence" aria-labelledby="pain-heading">
+    <div class="d-toolbar">
+      <div>
+        <h2 id="pain-heading">逐个痛点看证据</h2>
+        <p>【痛点顺序、样本口径及需前置的少数高后果情境】</p>
+      </div>
+      <div class="d-picker">
+        <label for="pain-jump">跳到痛点</label>
+        <select id="pain-jump">
+          <option value="">请选择</option>
+          <option value="P01">P01 【具体卡点】</option>
+        </select>
+      </div>
+    </div>
+
+    <details class="d-pain" id="P01" open>
+      <summary class="d-pain-summary">
+        <span class="d-pain-title">
+          <span class="d-pain-scope">P01 · 【细分任务】</span>
+          <span>【具体卡点】</span>
+        </span>
+        <span class="d-count">【独立亲历人数或取证状态】</span>
+        <span class="d-chevron" aria-hidden="true"></span>
+      </summary>
+      <div class="d-pain-body">
+        <div class="d-facts">
+          <div class="d-fact">
+            <span class="d-fact-label">独立亲历</span>
+            <p><strong>【人数或状态】</strong></p>
+            <small>【样本范围、受限人群及适用条件】</small>
+          </div>
+          <div class="d-fact">
+            <span class="d-fact-label">实际负担</span>
+            <p class="d-impact">【可观察的后果】</p>
+            <small>【何时发生、频率、恢复成本及最低要求】</small>
+          </div>
+        </div>
+
+        <details class="d-pain-proof">
+          <summary>亲历原文、共鸣和同人后续</summary>
+          <dl class="d-proof-list">
+            <div><dt>具体发生了什么</dt><dd>【关键原文及救场动作】</dd></div>
+            <div><dt>共鸣与互动</dt><dd>【亲历型与仅认同分别记录】</dd></div>
+            <div><dt>同一人反复提及</dt><dd>【明确的后续记录或缺口】</dd></div>
+          </dl>
+          <div class="d-proof-links"><a class="d-evidence" href="#E01">E01</a></div>
+        </details>
+
+        <div class="d-solution-title" id="solutions-P01">
+          <div><h3>现有解法与销量</h3><p>【站点、统计月份及口径】</p></div>
+          <a class="d-text-link" href="#search-P01">查询记录</a>
+        </div>
+        <div class="d-solution-grid">
+          <article class="d-solution" id="P01-solution-1">
+            <div class="d-solution-head">
+              <div>
+                <div class="d-fit">【解决程度】</div>
+                <h4>【商品名称或做法】</h4>
+                <p class="d-product-meta">【站点、ASIN 与聚合口径】</p>
+              </div>
+              <div class="d-sales">
+                <span class="d-sales-label">【月份及估算口径】</span>
+                <div><strong>【件数】</strong> <span>件</span></div>
+                <small>【有数据时列出对照月】</small>
+              </div>
+            </div>
+            <dl class="d-product-findings">
+              <div><dt>能帮到哪一步</dt><dd>【改善的动作和证据性质】</dd></div>
+              <div><dt>还剩什么问题</dt><dd>【残余影响或待查项】</dd></div>
+              <div><dt>适用条件</dt><dd>【工况、配置及可替换条件】</dd></div>
+            </dl>
+            <div class="d-product-foot">
+              <div><span>价格与渠道</span>【价格、渠道及来源】</div>
+              <div class="d-product-evidence"><span>证据</span> <a class="d-evidence" href="#E01">E01</a></div>
+            </div>
+            <details class="d-lookup">
+              <summary>销量口径</summary>
+              <p>【销量来源、型号边界或未取得的查询范围】</p>
+            </details>
+          </article>
+        </div>
+
+        <div class="d-verify">
+          <div><strong>怎么判断有无缺口</strong><p>【同条件对照、剩余卡点与改判指标】</p></div>
+          <div class="d-pain-cites"><a class="d-evidence" href="#E01">E01</a></div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <section class="d-secondary" id="selection">
+    <h2>选品判断</h2>
+    <div class="d-next-grid">
+      <div><h3>【当前判断】</h3><p>【顺位或概念决定及理由】</p></div>
+      <div><h3>【下一步验证】</h3><p>【最小对照及改判条件】</p></div>
+    </div>
+    <!-- 按模式模板及其顺序呈现剩余章节。供回查的长表可放在 .d-archive 折叠区。 -->
+  </section>
+
+  <section class="d-secondary" id="appendix">
+    <h2>证据与查询</h2>
+    <details class="d-archive" id="ledger">
+      <summary>证据台账</summary>
+      <div class="d-source-list">
+        <article class="d-source-record" id="E01">
+          <strong class="d-source-id">E01</strong>
+          <span class="tag">【证据性质】</span>
+          <dl>
+            <div><dt>来源、日期与覆盖</dt><dd>【可回查出处及采集范围】</dd></div>
+            <div><dt>任务与适用条件</dt><dd>【用户及具体任务】</dd></div>
+            <div><dt>结果</dt><dd>【观察到的行动和结果】</dd></div>
+            <div><dt>证据强度与限制</dt><dd>【证据支持的范围】</dd></div>
+          </dl>
+        </article>
+      </div>
+    </details>
+    <details class="d-archive" id="queries">
+      <summary>查询范围与口径</summary>
+      <details class="d-query" id="search-P01">
+        <summary>P01 【具体卡点】查询记录</summary>
+        <dl>
+          <div><dt>查询范围</dt><dd>【站点、渠道、型号及关键词】</dd></div>
+          <div><dt>结果与限制</dt><dd>【命中范围、月份、单位及缺口】</dd></div>
+        </dl>
+      </details>
+    </details>
+  </section>
+
+  <footer class="d-footer">【阅读所需的口径或资料日期】</footer>
+</main>
+<script>
+const picker = document.getElementById('pain-jump');
+function uncover(target) {
+  for (let node = target; node; node = node.parentElement) {
+    if (node.tagName === 'DETAILS') node.open = true;
+  }
+}
+function jumpToHash() {
+  const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (!target) return;
+  uncover(target);
+  requestAnimationFrame(() => target.scrollIntoView({block: 'start'}));
+}
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[href^="#"]');
+  if (!link) return;
+  const target = document.getElementById(link.getAttribute('href').slice(1));
+  if (target) uncover(target);
+});
+picker?.addEventListener('change', () => {
+  if (!picker.value) return;
+  const target = document.getElementById(picker.value);
+  if (!target) return;
+  uncover(target);
+  if (location.hash === '#' + target.id) jumpToHash();
+  else location.hash = target.id;
+  picker.value = '';
+});
+window.addEventListener('hashchange', jumpToHash);
+window.addEventListener('load', jumpToHash);
+
+let printOpened = [];
+window.addEventListener('beforeprint', () => {
+  printOpened = Array.from(document.querySelectorAll('.d-pain:not([open]), [data-print-open]:not([open])'));
+  printOpened.forEach(item => item.open = true);
+});
+window.addEventListener('afterprint', () => {
+  printOpened.forEach(item => item.open = false);
+  printOpened = [];
+});
+</script>
+</body>
+</html>
