@@ -1,6 +1,6 @@
 # HTML 报告交付
 
-两种模式的最终报告都是一份**单文件、可离线打开**的 HTML。本文件只规定载体与呈现，不改变模板的章节结构与字段。
+两种模式的最终报告默认是一份**单文件、可离线打开**的 HTML。本文件只规定载体与呈现，不改变模板的章节结构与字段。
 
 ## 1. 落盘与命名
 
@@ -11,61 +11,36 @@
 
 ## 2. 章节顺序
 
-严格按当前模式的模板排：
+- 机会地图：一屏结论 → 逐痛点证据、现有解法与销量 → 邻接候选 → 相对确定性排序 → 优先方向验证卡 → 按需 Amazon 进入初筛 → 暂缓与验证顺序 → 附录。
+- 产品定义：一屏决定 → 逐痛点需求与现有解法 → 证据与反证 → 概念比较 → 领先概念与验证 → 附录。
 
-- 机会地图：一屏结论 → 需求解构与场景地图（含逐痛点取证、现有解法及 Amazon 销量） → 邻接候选 → 相对确定性排序 → 优先方向验证卡 → Amazon 进入初筛 → 暂缓方向与验证顺序 → 附录（证据台账、口径与局限）
-- 产品定义：一屏决定 → 需求定义（含逐痛点取证） → 证据与反证（含逐痛点现有解法及 Amazon 销量） → 概念比较 → 领先概念与验证（概念卡）→ 附录
+照模式模板保留字段。逐痛点内容用卡片或同区块表格呈现，用户无需跳到另一节才能找到该需求的商品月销量。研究过程、长表和证据台账可以折叠。每个核心痛点的代价和至少一个最相关解法或查询缺口在展开后直接可见。
 
-模板里的表在 HTML 中**保留全部列**并默认展示主要对照。长表可横向滚动，或在手机上按行堆叠。证据台账和备选卡片可按需展开。
+## 3. 证据与导航
 
-## 3. 逻辑性硬要求
-
-1. **一屏结论必须在首屏可见**，控制在 200 字以内加最多 3 条要点。用本轮的实际决定作为全页最醒目的标题。紧接研究对象和场景，从报告里提取会改变决定的最强反例、最小验证动作和推进／退出门槛。量化门槛标明是试验条件。缺少数字时可写可观察的改变，沿用台账证据编号。
-2. 判断与证据编号在同一行可见（形如 `E14`），不靠脚注跳转。证据台账放附录，用 `<details>` 折叠，展开后与正文编号一一对应。
-3. 事实性质用固定标签区分，全篇只用这五种：`已核实` `用户自述` `间接` `推断` `证据缺口`。不要临时造词。
-4. 排序表必须带「最强反例和升降位条件」列，且每条都要有具体触发条件，不能写「视情况而定」。
-5. 口径与局限单独成节，写明数据月份、评论覆盖区间、样本量、估算口径。
+- 首屏用实际决定开头，给逐痛点内容的直接入口。用简洁文字指出最重要的反例和改判条件。深度取证、概念和经营分析放在相关痛点之后。
+- 默认按本轮核定的独立亲历人数从多到少呈现痛点，同数沿用原顺序。人数代表采样覆盖。若有少数用户遭遇严重后果的线索，在正文靠前位置用一小段列出受限场景和已经观察到的后果，链接到相同痛点区块。编号只供回查，选品验证顺位另附理由。
+- 判断和证据编号相邻。用「已核实／用户自述／间接／推断／证据缺口」标注性质。锚点可打开对应的折叠内容。已逛过的市场、评论覆盖、样本量、时间和销量口径放在附录，可从痛点或商品直达。
+- 排序表保留「最强反例和升降位条件」。商品销量未知时显示状态，并允许查看查过的型号、渠道、关键词和范围。
 
 ## 4. 阅读层级与版式
 
-- 首屏的主入口直达首选方向的验证卡或概念卡，次入口可到优先顺位或概念比较。目录链接可放在决定之后。
-- 需求解构与场景地图采用「短案例开头 + 完整对照表」。选 2–3 条最能影响判断的经历，交代用户做了什么、卡在哪里或付出了什么，并在各案例旁附证据编号。有可比反例时放进开头一起读。样本不足时按现有记录写，随后直接展示含全部字段的表格。
-- 首选方向的卡片默认可见。后续候选可按需展开，按锚点跳到卡片时直接打开对应内容。首选验证卡最醒目的内容应是待比较的动作、通过条件和改判条件。Amazon 初筛先写能影响进入判断的发现，再呈现数字表。
-- 比较章节先用短句给出顺位或取舍，随后展示完整对照表。打印时应能阅读完整表格和验证卡。
+用标题、留白和数字层级突出「这个痛点实际妨碍什么」和「相关商品卖了多少」。推荐用一套中性色和一个强调色，系统字体，正文约 16px。桌面商品可以并排，手机按项纵向展示。数量带月份与单位，缺失状态用可读文字。同一商品重复关联多个痛点时沿用同一销量口径。
 
-| 项 | 规定 |
-|---|---|
-| 正文宽度 | `max-width: 880px` 居中，两侧留白 ≥24px |
-| 正文 | 16px / 行高 1.65；小字不小于 13px |
-| 表格 | 13–14px，行高约 1.5，单元格内边距 8–12px。长表头可自然换行，避免覆盖相邻列 |
-| 标题层级 | 报告名 h1 22–26px，首屏决定标题 27–42px，正文 h2 20px / h3 16px |
-| 颜色 | 一套中性色（底、字、次要字、线、浅底）＋**一个**强调色；语义色只用于「硬伤／反例」标记 |
-| 对齐 | 文字左对齐；数量、金额、百分比右对齐，单位写在同列 |
-| 长表 | 保留横向滚动，或在窄屏按同一张表逐行堆叠。核对重点字段无需横滑可读，且表头和各行字段仍能对应 |
-| 主题 | 跟随 `prefers-color-scheme`，同时支持 `body[data-theme="dark"]` 手动覆盖；不写死浅色背景 |
-| 打印 | `@media print` 去掉阴影与圆角、表头重复、避免表格跨页断行 |
+### 逐痛点区块
 
-### 章内重点
+每个进入报告的痛点都有一个完整区块，标题写具体卡点并保留稳定编号，如 `P07`。区块按以下顺序组织，单例也保留相同字段，细节深度随本轮决定调整。
 
-生成每章时，先找出读者据以采取行动的字段，再选择表格或卡片的视觉焦点。按研究决定采用下面的默认重点。
+1. **亲历和实际负担**。突出本轮核到的独立亲历人数和可观察后果，例如每次任务要重新定位多少次、是否降低完成质量或中断。旁边交代受限人群、场景、不可让步条件和样本覆盖。亲历原文、仅认同与亲历型共鸣、同一人的后续、救场动作及成本可以在区块内展开并直达来源。
+2. **现有解法与商品销量**。把最强同条件方案放在容易看到的位置，保留部分缓解、绕开做法和有助判断的现用对照。对每项方案依次呈现商品或做法、解决程度、**能帮到哪一步、还剩什么问题、适用条件、对应证据**。效果、残余问题、适用条件和证据使用各自的标签或列。价格、在售渠道、ASIN、聚合口径和来源可用次级文字说明。
+3. **商品名旁显示购买证据**。用易扫读的数字或明确的查询状态显示 Amazon 月销量。注明站点、自然月、估算件数及数据来源。组合中的各件商品分别展示，其销量含义限定到对应商品。销量查询范围、型号歧义或非商品方案的不适用状态可从该项直接展开。
+4. **还会卡在哪里**。明确最受限人群使用最佳单品或组合后，哪一步已经达到最低要求，哪一步仍被阻断或待查。用最小可比对照或观察指标说明如何改判。对应商品销量、购买动机、效果和残余缺口各自写清证据。
 
-| 章节或材料 | 优先呈现 |
-|---|---|
-| 机会地图 · 需求解构与场景地图 | 「现用方案、卡点和已付代价」是主列。给足宽度，在单元格内以短标签拆开三项。实际下单、调位、返工、替换或放弃用较强字重。只有来源支持时才写已付代价 |
-| 机会地图 · 邻接候选 | 独立购买或再次使用理由，连同最强替代品阅读 |
-| 机会地图 · 相对确定性排序 | 最强反例和升降位条件。反例为既有依据，改判门槛是试验条件，分行表述 |
-| 两种模式 · 验证卡或概念卡 | 最小验证、任务验收或停止条件选一项为主，突出要观察的动作和推进门槛 |
-| 产品定义 · 证据与反证、概念比较 | 同条件替代品是否补齐缺口、会改变 GO／NARROW／HOLD／KILL 的反证或差异 |
-| Amazon 进入初筛 | 少量决定进入判断的行或指标。大词或高数值只有在与目标任务可比时才强调 |
-| 证据台账 | 来源、编号和范围易扫读即可 |
-
-- 桌面端主要用列宽、留白、分组和字重引导阅读。主列可用低对比浅底，减少贯穿整列的高饱和色块和重边线。表内用短标签拆开「现用方案」「卡点」「已付代价」，优先加重已经发生的动作或后果。
-- 窄屏先看到行名和重点字段。需要堆叠时复用原表格的单元格和证据编号，保留表格、行、表头与单元格语义。上下文字段使用可见的短标签。横滑对比时也要检查重点字段是否一开始就能读到。
-- 高亮对象随章内任务而变。每张主表通常用一个视觉重点，靠留白和轻分隔线承载其他字段。价格、评论数量等数字维持原口径，颜色不会代替文字说明。
+默认展开有代表性的首项，并给多痛点报告快速定位入口。少数高后果情境可在前面单独链接，保持同一份证据记录。附录收录来源和长表，研究正文保持连续可读。保留打印版中应纳入的证据、对照和结论。
 
 ## 5. 起手骨架
 
-按当前模式在正文加入逐痛点取证表和对应的解法及销量表，再沿用其他章节顺序和表格字段。首屏样式中的标题与条目应填写当次研究的决定、实际反例和试验条件。
+以下骨架示范一个痛点及一个解法。成稿填入两种模式各自所需的章节与研究数据，增加来源区和更多痛点。商品效果、残余问题、适用条件和证据分别复用，避免形成一段难拆读的说明。
 
 ```html
 <!doctype html>
@@ -73,125 +48,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>报告标题</title>
+<meta name="color-scheme" content="light dark">
+<title>需求研究报告</title>
 <style>
-:root{--bg:#fff;--fg:#1f2328;--muted:#5b636e;--line:#e3e6ea;--fill:#f6f7f9;--accent:#185fa5;--warn:#a32d2d}
-body[data-theme="dark"]{--bg:#15181c;--fg:#e8eaed;--muted:#9aa3ad;--line:#2b3037;--fill:#1c2025;--accent:#85b7eb;--warn:#f09595}
-@media (prefers-color-scheme:dark){body:not([data-theme="light"]){--bg:#15181c;--fg:#e8eaed;--muted:#9aa3ad;--line:#2b3037;--fill:#1c2025;--accent:#85b7eb;--warn:#f09595}}
+:root{color-scheme:light dark;--bg:#fff;--fg:#182923;--muted:#4f6259;--line:#d8e2dc;--fill:#edf5f0;--accent:#096450}
+@media(prefers-color-scheme:dark){:root{--bg:#17231d;--fg:#e6f1ea;--muted:#b1c6ba;--line:#385144;--fill:#21372a;--accent:#91e0c2}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-main{max-width:880px;margin:0 auto;padding:56px 24px 96px}
-h1{font-size:26px;font-weight:600;line-height:1.3;margin:0 0 8px}
-h2{font-size:20px;font-weight:600;margin:48px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
-h3{font-size:16px;font-weight:500;margin:28px 0 8px}
-p,li{color:var(--fg)}
-.meta{color:var(--muted);font-size:13px;margin:0 0 32px}
-.lede{margin-top:18px;padding:20px 24px;border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:10px;background:var(--fill)}
-.lede h2{margin:0;font-size:clamp(27px,5vw,42px);line-height:1.17;padding:0;border:0}
-.lede p{margin:8px 0}
-.decision-criteria{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:14px 0 0;padding:12px 0 0;border-top:1px solid var(--line)}
-.decision-criteria dt{font-size:14px;font-weight:600;color:var(--muted)}
-.decision-criteria dd{margin:4px 0 0}
-.challenge dt{color:var(--warn)}
-.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:14px}
-.primary-link{display:inline-flex;padding:6px 12px;border:2px solid var(--accent);border-radius:6px;font-weight:600;color:var(--accent)}
-@media(max-width:560px){main{padding-top:20px}.lede{padding:14px}.decision-criteria{grid-template-columns:1fr;gap:8px}}
-.wrap{overflow-x:auto;margin:12px 0 28px}
-.focus-table{border:1px solid var(--line);border-radius:10px}
-.focus-table th,.focus-table td{border-width:0 0 1px;padding:11px}
-.focus-table .focus-cell{background:color-mix(in srgb,var(--accent) 2.5%,var(--bg))}
-.focus-table thead .focus-cell{background:var(--fill);font-weight:700}
-.focus-table thead th{white-space:normal}
-.focus-points{margin:0}
-.focus-points>div{display:grid;grid-template-columns:4em minmax(0,1fr);gap:7px;margin-bottom:5px}
-.focus-points dt{color:var(--muted);font-weight:600}
-.focus-points dd{margin:0}
-.focus-points>div:last-child dd{font-weight:600}
-.case-grid,.product-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:14px 0}
-.case-grid article{border-top:1px solid var(--line);padding-top:8px}
-.case-grid h3,.case-grid p{margin:0 0 5px}
-.product{margin:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.product img{display:block;width:100%;aspect-ratio:1.7;object-fit:contain;background:#fff}
-.product figcaption{padding:8px 10px;font-size:13px}
-@media(max-width:640px){.case-grid,.product-grid{grid-template-columns:1fr}}
-table{border-collapse:collapse;width:100%;font-size:13.5px;line-height:1.5}
-th,td{border:1px solid var(--line);padding:9px 10px;vertical-align:top;text-align:left}
-thead th{background:var(--fill);font-weight:600;white-space:nowrap;position:sticky;top:0}
-tbody tr:nth-child(even){background:var(--fill)}
-td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ev{display:inline-block;font:11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--accent);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:2px;white-space:nowrap}
-.tag{display:inline-block;font-size:12px;padding:0 6px;border-radius:4px;border:1px solid var(--line);color:var(--muted)}
-.tag.hard{color:var(--warn);border-color:var(--warn)}
-details{margin:16px 0;border:1px solid var(--line);border-radius:8px;padding:0 16px}
-summary{cursor:pointer;padding:12px 0;font-weight:500}
-hr{border:0;border-top:1px solid var(--line);margin:40px 0}
-@media print{body{background:#fff;color:#000}main{max-width:none;padding:0}.wrap{overflow:visible}details{break-inside:auto}details[open] summary{border-bottom:1px solid #ccc}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:24px clamp(16px,3vw,32px) 64px}
+h1,h2,h3,h4,p{margin-block:0 .5rem}
+h1,h2,h3{line-height:1.25}
+a{color:var(--accent);text-underline-offset:3px;overflow-wrap:anywhere}
+nav{display:flex;flex-wrap:wrap;gap:.5rem 1rem;margin-block:1rem}
+summary{cursor:pointer;padding-block:.55rem;font-weight:650}
+.pain,.solution{border:1px solid var(--line);border-radius:8px;padding:12px;margin-block:12px}
+.metrics,.solutions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.metrics{background:var(--fill);padding:12px;margin-block:8px}
+.metric,.sales{margin:0}
+.metric strong,.sales strong{color:var(--accent);font-size:1.55rem;font-variant-numeric:tabular-nums}
+.solution{min-width:0;margin:0}
+.solution header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.75rem}
+.sales{text-align:right;overflow-wrap:anywhere}
+small{color:var(--muted)}
+dl{margin-block:.65rem}
+dt{font-weight:650;color:var(--muted)}
+dd{margin:0 0 .4rem}
+:target{scroll-margin-top:12px}
+@media(max-width:650px){.solutions{grid-template-columns:minmax(0,1fr)}}
+@media print{.solution{break-inside:avoid}}
 </style>
 </head>
 <body>
 <main>
-<h1>标题</h1>
-<p class="meta">模式 · 市场 · 取证日期 · 关键口径</p>
-
-<section id="decision" class="lede">
-<h2>填写本轮的实际决定</h2>
-<p>填写重点用户和场景，把证据编号放在对应判断旁。</p>
-<dl class="decision-criteria">
-<div class="challenge"><dt>最强反例</dt><dd>填写最强替代方案或最可能改判的依据。</dd></div>
-<div><dt>推进条件</dt><dd>填写同条件验证的观察指标和继续投入门槛。</dd></div>
+<header><h1>研究对象与任务</h1><p>写实际决定和会改判的条件。</p></header>
+<nav aria-label="报告导航"><a href="#needs">痛点与销量</a><a href="#evidence">证据与查询</a></nav>
+<section id="needs" aria-labelledby="needs-title">
+<h2 id="needs-title">逐个痛点看证据</h2>
+<p>交代本轮人数排序，并在发现严重单例时给出直达链接。</p>
+<details class="pain" id="P07" open>
+<summary>P07 · 写具体卡点</summary>
+<div class="metrics">
+<div><small>独立亲历</small><p class="metric"><strong>填人数</strong></p><small>写样本范围和受限人群。</small></div>
+<div><small>实际负担</small><p class="metric"><strong>填可观察后果</strong></p><small>写场景、频率与最低要求。</small></div>
+</div>
+<details><summary>原始亲历、共鸣与同人后续</summary><p>分别记录共鸣、重复提及和救场行为。<a href="#E14">E14</a></p></details>
+<h3>现有解法与销量</h3>
+<div class="solutions">
+<article class="solution" id="P07-product">
+<header>
+<div><small>写解决程度</small><h4>商品名称</h4><small>站点 · ASIN · 聚合口径</small></div>
+<div class="sales"><small>写月销月份和估算口径</small><p><strong>填件数或状态</strong></p></div>
+</header>
+<dl>
+<div><dt>能帮到哪一步</dt><dd>写改善的动作和实际证据。</dd></div>
+<div><dt>还剩什么问题</dt><dd>写残余影响或待查项。</dd></div>
+<div><dt>适用条件</dt><dd>写试用工况、配置或可替换条件。</dd></div>
+<div><dt>证据</dt><dd><a href="#E14">E14</a></dd></div>
 </dl>
-<nav class="actions" aria-label="决定相关内容">
-<a class="primary-link" href="#lead-test">查看首选方案</a>
-<a href="#comparison">查看方向比较</a>
-</nav>
-</section>
-
-<section>
-<h2>2. 需求解构与场景地图</h2>
-<div class="case-grid">
-<article><h3>填写实际付出代价的场景</h3><p>简述既有做法和已发生的结果，附证据编号。</p></article>
-<article><h3>填写真正可比的反例</h3><p>简述现成方案在什么条件下已经够用，附证据编号。</p></article>
+<p><small>价格、渠道、销量来源或查询范围。</small></p>
+</article>
 </div>
-<div class="wrap focus-table" tabindex="0" role="region" aria-label="需求解构与场景地图">
-<table>
-<colgroup><col style="width:15%"><col style="width:11%"><col style="width:16%"><col style="width:15%"><col style="width:35%"><col style="width:8%"></colgroup>
-<thead><tr>
-<th scope="col">场景与触发</th><th scope="col">用户、付费者</th>
-<th scope="col">要完成的动作和结果</th><th scope="col">使用约束与持续性</th>
-<th scope="col" class="focus-cell">现用方案、卡点和已付代价</th><th scope="col">证据编号</th>
-</tr></thead>
-<tbody><tr>
-<th scope="row">填写场景</th><td>填写用户</td><td>填写动作</td><td>填写约束</td>
-<td class="focus-cell"><dl class="focus-points">
-<div><dt>现用方案</dt><dd>填写可追溯的既有做法。</dd></div>
-<div><dt>卡点</dt><dd>填写何时、何处受阻。</dd></div>
-<div><dt>已付代价</dt><dd>填写发生过的结果或行动。</dd></div>
-</dl></td><td>填写证据编号</td>
-</tr></tbody>
-</table>
-</div>
-</section>
-
-<section id="comparison">
-<h2>按模式填写排序或概念比较章节</h2>
-<p>在完整对照表之前给出顺位或取舍。</p>
-</section>
-
-<section id="lead-test">
-<h2>按模式填写验证卡或概念卡章节</h2>
-<div class="product-grid">
-<figure class="product">
-<img src="data:image/webp;base64,…" alt="填写有辨识价值的产品形态">
-<figcaption><strong>填写品牌与型号</strong> · 说明在本次验证中对照什么。<a href="…">图源</a></figcaption>
-</figure>
-</div>
-</section>
-
-<details>
-<summary>附录 · 证据台账（E01–E35）</summary>
-<div class="wrap"><table>…</table></div>
+<p><strong>还会卡在哪里</strong> 写同条件下的判断及最小改判证据。</p>
 </details>
+</section>
+<details id="evidence"><summary>证据与查询</summary><p id="E14">填可回查来源、适用范围与结果。</p></details>
 </main>
+<script>
+function revealHash(){
+  const target=document.getElementById(location.hash.slice(1));
+  if(!target)return;
+  for(let node=target;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
+  requestAnimationFrame(()=>target.scrollIntoView({block:'start'}));
+}
+window.addEventListener('hashchange',revealHash);
+window.addEventListener('load',revealHash);
+</script>
 </body>
 </html>
 ```
@@ -199,7 +130,7 @@ hr{border:0;border-top:1px solid var(--line);margin:40px 0}
 ## 6. 产品图与图表
 
 - 当照片能帮助辨认安装位置、结构或对照差异时，给关键实物附图。使用能核对到型号和变体的品牌、零售商或商品页照片，保留正确的比例。无法确认型号时用文字描述。
-- 产品图放在对应的验证卡或概念卡旁。图注明确品牌、型号、它在本轮对照的用途和图源。内嵌优化后的图片原样可离线看，图片应有简洁的替代文字。
+- 产品图放在对应的逐痛点解法、验证卡或概念卡旁。图注明确品牌、型号、它在本轮对照的用途和图源。内嵌优化后的图片原样可离线看，图片应有简洁的替代文字。
 - 优先用内联 SVG：坐标系自己算，`viewBox` 固定宽度、`width="100%"`。
 - 只在必须表达流程或结构时画图；能一张表说清的不配图。
 - 数据图一般不超过 2 张，每张讲一件事，图下注明主要读法。产品照片按对照需要选用。
@@ -209,16 +140,9 @@ hr{border:0;border-top:1px solid var(--line);margin:40px 0}
 
 ## 7. 交付前自检
 
-- [ ] 390px 窄屏不滚动就能看到首屏决定、最强反例、推进门槛和首选入口
-- [ ] 顺位或概念取舍可在完整表之前扫读，首选卡默认可读，折叠内容可展开，页内入口能直接跳到目标
-- [ ] 在 1440px 和 390px 打开场景地图与排序或概念比较。案例和证据可直读，主要表格默认可见，重点字段容易定位，原表头和证据仍能逐项对应
-- [ ] 往各验证方案旁查看图片是否帮助比较，核对产品型号、图注、图源和离线加载
-- [ ] 1440 / 1024 / 390 三个宽度下无溢出；窄屏表格可横向滚动
-- [ ] 深色模式与浅色模式各看一眼，没有黑字压深底
-- [ ] 无外链资源，断网可完整打开
-- [ ] 证据编号与附录台账逐条对得上，无孤儿编号、无重号
-- [ ] 模板要求的章节一个不缺，顺序未变
-- [ ] 两张逐痛点表均在正文，痛点编号可对应，销量缺口和未统计的共鸣已标明
-- [ ] 表内数字与正文表述一致，单位齐全
-- [ ] 口径与局限已写明数据月份、覆盖区间、样本量
-- [ ] 没有 `TODO`、`XXX`、示例占位文本残留
+- [ ] 进入正文后直接看到痛点亲历、可观察后果和相邻的商品月销量或未取得状态。主要链接能直达对应内容。
+- [ ] 同一个痛点不用跨章节查现有解法和销量。每个商品的效果、残余、适用条件和证据均有单独字段。
+- [ ] 人数与严重后果各可找到。默认浏览顺序有口径，重点少数案例有直达入口，选品顺位有独立理由。
+- [ ] 能从受限人群追到最佳现售方案的实际结果、观察或推断性质及下一项改判证据。
+- [ ] 1440 / 1024 / 390 三个宽度可读，深浅色可辨，展开后图和表可离线查看，手机端关键数字无需横滑。
+- [ ] 月份、单位、ASIN 聚合口径、查询缺口和正文数字一致。证据编号可跳转并展开，章节字段齐全，无示例占位残留。
