@@ -128,8 +128,10 @@ def archived_file(directory, value):
     return path.relative_to(directory).as_posix()
 
 
-def record(index, manifest_path):
+def record(index, manifest_path, samples_only=False):
     data = read_json(manifest_path)
+    if samples_only:
+        data = dict(data, directions=[])
     run_id = field(data, "run_id")
     as_of = datetime.fromisoformat(field(data, "as_of"))
     if as_of.utcoffset() is None:
@@ -215,6 +217,8 @@ def main():
     lookup_parser.add_argument("input", type=Path)
     record_parser = commands.add_parser("record", help="index a finished run manifest")
     record_parser.add_argument("input", type=Path)
+    record_parser.add_argument("--samples-only", action="store_true",
+                               help="leave direction tracking to the shared history")
     args = parser.parse_args()
     try:
         root = archive_root()
@@ -231,7 +235,7 @@ def main():
         elif args.command == "lookup":
             result = {"matches": lookup(index, read_json(args.input))}
         else:
-            result = record(index, args.input)
+            result = record(index, args.input, samples_only=args.samples_only)
     except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError) as error:
         parser.exit(1, f"archive error: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
