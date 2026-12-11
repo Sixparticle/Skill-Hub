@@ -15,9 +15,11 @@ description: 优先用 Treg 从 TikTok、Reddit、YouTube 和 Facebook 的公开
 
 ## 完整采集与周报
 
-1. **规划采样与市场核验。** 按[固定本地归档](references/archive-history.md)开启本期运行，读取旧样本索引，并按[跨电脑共享流程](references/shared-history.md)读取已交付方向，再定截止时点、时区、覆盖和预算。按[采集规则](references/collection.md)分别为广采、固定对照、定向补证和 Amazon US 核验留预算。按[分平台策略](references/platform-sampling.md)验首次回包并留档。TikTok 广采先识别带货视频的产品，再[抽取评论首页](references/platform-sampling.md#tiktok)。广采结束后继续完成已规划的对照、补证和市场核验。
+当期选品研究和周报默认每期完成四平台广采、固定对照和新方向定向补证。用户明确缩小任务范围时按指定范围执行。
+
+1. **规划采样与市场核验。** 按[固定本地归档](references/archive-history.md)开启本期运行，读取旧样本索引，并按[跨电脑共享流程](references/shared-history.md)读取已交付方向，再定截止时点、时区和覆盖。按[计费规则](references/collection.md#预算与同预算对照)核对适用于本期的已有授权，自行估价并为广采、固定对照、定向补证和 Amazon US 核验留出份额。按[分平台策略](references/platform-sampling.md)验首次回包并留档，按[实测产出](references/collection.md#采样计划)调整入口和份额，再继续广采。TikTok 广采先识别带货视频的产品，再[抽取评论首页](references/platform-sampling.md#tiktok)。
 2. **定义生活问题。** 综合各平台的原帖、视频和评论，按场景、任务和障碍合并同义表述，保留亲历证据及原句。产品形态和现有做法记为问题的解法。单条具体体验可以进入待补证清单。用户指定历史方向时保留方向 ID 和原截止时间。
-3. **定向验证。** 复用已采评论，按证据缺口回查原始帖子或视频的评论区，再用症状、操作失败、替代做法和别名找独立讨论。按覆盖、时间和内容逐条核实作者及同源关系。先补可能改变结论的证据缺口，记录未查、受限及分页范围。
+3. **定向验证。** 优先补证本期广采发现的新方向。复用已采评论，按证据缺口回查原始帖子或视频的评论区，再用症状、操作失败、替代做法和别名找独立讨论。按覆盖、时间和内容逐条核实作者及同源关系。先补可能改变结论的证据缺口，记录未查、受限及分页范围。
 4. **评定问题热度。** 按[问题热度标准](references/hotness.md)逐平台核算多串重复和单串共鸣。固定对照支持相对排名。报告注明级别、人数、独立串数、同类位置、近 7 天走势和覆盖。热度榜允许为空，达不到或待判的方向保留在候选清单。
 5. **研究产品及供给。** 对可落地的问题区分已见与拟议形态，应用[品类排除规则](references/screening-rules.md)和[类目入口](references/category-entry-map.md)。逐项检索每个合格方向的 Amazon US 同形态供给。找到同形态时，核对代表 ASIN 的可购状态和可比销量。按[核验细则](references/amazon-us.md)记录查无同形态、资料受限或零合格方向的实际结果。
 6. **复核交付。** 按[报告要求](references/collection.md#报告与复核)从归档复算热度、核查同源和相邻问题，报告实际样本、费用及缺口。交付前逐项核对主报告方向的 Amazon US 检索范围、证据和状态，尚缺的项目标为受限。实时采样和周报交付前按[历期索引](references/archive-history.md#交付前排重)核对推荐并登记本期样本。启用共享时按[跨电脑共享流程](references/shared-history.md#交付前同步)先排重并同步方向再交付。回测用同一批经审计的材料分别跑新旧口径。
