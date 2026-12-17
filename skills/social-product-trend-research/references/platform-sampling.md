@@ -1,6 +1,17 @@
 # 分平台采样策略
 
-按[首轮广采与停止条件](collection.md#首轮广采与停止条件)规划各平台的入口和来源覆盖。每个入口先验第一页，记录实际窗口、排序、页深和取证用途。发现候选后按证据缺口选补证平台。各平台均按[同一热度标准](hotness.md)核算。
+按[首轮广采与停止条件](collection.md#首轮广采与停止条件)规划各平台的入口和来源覆盖。每个入口先验第一页，记录实际窗口、排序、页深和取证用途。发现候选后按证据缺口选补证平台。覆盖表、检查线与停采条件见[覆盖验收](collection.md#覆盖验收)。各平台均按[同一热度标准](hotness.md)核算。
+
+## 历史回查与日期复核
+
+历史回查和当期采集共用覆盖表与检查线：每格先验证入口能否取回该日期段、发布时间是否可靠，再用该格的实际去重入窗量和独立来源数对照检查线。各平台的详细入口、日期复核与备用路径见下文对应平台小节。
+
+| 平台 | 历史入口 | 日期复核 | 主要备用路径 |
+|---|---|---|---|
+| TikTok | 视频搜索、话题标签视频列表、创作者作品列表 | `video.detail` 的 `create_time`，换算到报告时区 | 标签页、垂直账号作品、Explore 大类、视频详情相关推荐 |
+| Reddit | 社区近期列表与排序、帖子/评论关键词搜索、指定帖评论树 | 主帖与评论各自的 `created_utc`，按实际发表时间判窗 | 社区 `new` 列表、社区内搜索、外部搜索 `site:reddit.com`、候选帖评论树 |
+| YouTube | 视频搜索（发布日期范围按目录核实）、频道长视频与 Shorts 列表 | `get-video-info` 的发布日期 | 已核实频道作品列表、相关视频、播放列表、可访问原页 |
+| Facebook | 公开群组 `CHRONOLOGICAL` 翻页、公开主页帖子与 Reels、定向搜索 | 原帖发布时间；`RECENT_ACTIVITY`、`TOP_POSTS` 仅补查 | 公开主页帖子/Reels、群组内搜索、`justoneapi` 搜索、外部搜索 |
 
 ## TikTok
 
@@ -13,6 +24,12 @@
 - **从评论找问题。** 提取第一手使用缺点及其发生条件、后果或替代做法。把购买前对尺寸、兼容性、耐用性等的疑问留作待验证线索。核对评论所指产品与视频中的产品是否一致，无法确认时保留待核状态。
 - **定向补证。** 复用已存评论首页。发现具体问题后，依据返回的 `cursor` 和 `has_more` 按证据缺口翻页，必要时展开相关回复。用产品别名、使用场景和故障表述找其他达人的视频、独立评测或其他平台的讨论，核实同一问题是否重复出现。归并同一素材与已确认的同一推广活动。
 - **固定对照。** 固定公开账号的 ID 或用户名、入口、排序、地区及页深。用实际发布时间划窗，将所有符合采样口径的去重内容计入分母。
+
+### TikTok 历史回查与日期复核
+
+- **历史入口。** 按覆盖表逐格取指定日期段：用 `tikhub.tiktok.search.videos` 按关键词和目录支持的日期或排序参数取视频；按已识别话题用 `tikhub.tiktok.hashtag.detail` 解析 `tag_name` 后，用 `tikhub.tiktok.hashtag.videos` 翻页；按创作者用 `tikhub.x.tiktok-app-v3-fetch-user-post-videos` 取作品列表。入口未提供日期参数时，按返回的 `create_time` 本地筛入窗，并记录实际扫到的页深与时间跨度。
+- **日期复核。** 以 `aweme_id` 回查 `tikhub.tiktok.video.detail` 的 `create_time`（按当期目录核对单位与时区），换算到报告时区判窗。搜索结果的 `aweme_info` 与详情不一致或缺失时以详情为准；两者都不可靠的只留作线索，不计入覆盖。
+- **备用路径。** 搜索在指定日期段低产时，改用话题标签页、垂直账号作品列表、Explore 大类或视频详情相关推荐，并保留实际入口与页深；仍无可用入口时，记录已试入口和受限原因。
 
 ## Reddit
 
@@ -58,6 +75,12 @@
 
 固定对照沿用同批社区的 `sort=new`，固定入口与页深，保留原帖 ID、时间、内容形式和可比覆盖。关键词搜索和评论树按发现或补证留档。评论检索用于找亲历用户和母帖。打开相关帖子按统一排序和页深核查评论，保留评论发布时间、作者、母帖 ID 和是否仍有后页。固定对照采用事先统一的正文或评论读取规则。 [热度计数口径](hotness.md#证据核实)
 
+### Reddit 历史回查与日期复核
+
+- **历史入口。** 按覆盖表逐格取指定日期段：用 `anyapi.reddit.subreddit_posts` 的近期列表或经核实的排序、时间范围参数；用 `scrapecreators.reddit.search.posts` 与 `tikhub.x.reddit-app-fetch-dynamic-search` 的帖子或评论模式，按各自的 `time_range`、`timeframe` 限定日期；指定帖内用评论树入口翻页。逐格记录入口、排序、页深和实际返回量。
+- **日期复核。** 主帖与评论分别按 `created_utc` 换算到报告时区判窗；帖子模式按主帖时间、评论模式按评论实际发表时间筛选，两者不可混用。搜索时间参数只用于缩小范围，入窗以逐条核对的 `created_utc` 为准。已删除、被移除或无权访问的内容按[回溯与留档](#回溯与留档)的删除规则从覆盖计数中移除。
+- **备用路径。** 全站搜索低产时，改用相关 Subreddit 的 `new` 列表、社区内搜索或外部搜索 `site:reddit.com` 补该日期段；评论模式低产时，改用帖子模式或直接打开候选帖评论树。记录各入口实际覆盖的日期段。
+
 ## YouTube
 
 首轮从多个频道抽取近期原创长视频及 Shorts，覆盖不同规模和创作主题。可按平台大类或通用实操、比较、维修和改造表达找频道与作品，优先打开新频道，并核对实际发布日期。归纳出候选后，再用长视频或 Shorts 补设计与使用证据。按同频道、同形式和相近发布后时长参考播放量。 [YouTube API 变更记录](https://developers.google.com/youtube/data/revision_history) · [Shorts 播放口径](https://support.google.com/youtube/thread/333869549?hl=en&msgid=359301754)
@@ -82,6 +105,12 @@
 2. 在运行目录保存少量通过复核的来源，记录频道 ID、场景、入库依据、抽查日期和作品链接、来源属性、市场线索、固定入口及采样参数。待核创作者保留为候选。产品词搜到的频道和视频留在建库或补证记录。
 3. 对选定的同批频道复取，用 `tikhub.youtube.channel.videos` 取长视频，用 `tikhub.x.youtube-web-v2-get-channel-shorts` 取 Shorts。各形式保持同一频道 ID、入口、排序、语言或市场筛选及页深。核实不到日期的 Shorts 留作线索。回包受限时可用公开频道或原视频补核，另记实际覆盖和固定样本的可比性。
 
+### YouTube 历史回查与日期复核
+
+- **历史入口。** 按覆盖表逐格取指定日期段：用 `tikhub.youtube.search.videos` 按关键词及目录支持的发布日期范围取视频；用 `tikhub.youtube.channel.videos` 取频道长视频（或按类目找垂直频道）、用 `tikhub.x.youtube-web-v2-get-channel-shorts` 取 Shorts 并翻页，按返回的发布日期筛入窗并记录实际扫到的页深。
+- **日期复核。** 用 `tikhub.x.youtube-web-v2-get-video-info` 的发布日期核对 `videoId`、作者和日期，换算到报告时区判窗。Shorts、首播或改稿视频的各日期字段不一致时以详情为准，无法核实的留作线索、不计入覆盖。
+- **备用路径。** 视频搜索在指定日期段低产时，改用已核实频道的作品列表、相关视频、播放列表或可访问原页补该日期段；仍无法取回时写明已试入口与受限范围。
+
 ## Facebook
 
 首轮给多个公开群组留出采样量，优先从近期主帖抽取成员求助、使用体验、互荐和改造，也可少量抽样已核实的公开主页。归纳出候选后，再按需补查其相关社群。 [Meta 的社群发现说明](https://about.fb.com/news/2024/10/facebook-local-tab-messenger-communities-ai/) · [公开群组帖子接口](https://getanyapi.com/api/facebook/group-posts)
@@ -89,3 +118,9 @@
 - **发现和采样公开群组。** 通过已有来源、样本线索或 `treg.web.search` 找不同主题、地区或语言的公开群组。可用 `scrapecreators.x.v1-facebook-group` 核实公开状态、群组 URL、主题和近期主帖。按当前说明给 `anyapi.facebook.group.posts` 传公开群组 `url`。首轮优先 `CHRONOLOGICAL`，必要时用 `RECENT_ACTIVITY` 或 `TOP_POSTS` 补查。以原帖发布时间入窗，重新活跃的旧帖作背景。
 - **备用入口。** 按缺口用 `scrapecreators.x.v1-facebook-profile-posts`、`scrapecreators.x.v1-facebook-profile-reels` 补经核实的公开主页及原创 Reels，或用 `justoneapi.x.facebook-search-post-v1` 定向找公开原帖。注明实际群组或主页、样本量及未覆盖范围。
 - **固定对照与取证。** 若将群组作为固定来源，用同批群组和 `sort=CHRONOLOGICAL` 复取。公开主页帖子与 Reels 分开记录。用 `scrapecreators.x.v1-facebook-post-comments` 补可验证的具体成员反馈，同一帖或视频按规范链接、原帖 ID 及已确认的转载关系归并。
+
+### Facebook 历史回查与日期复核
+
+- **历史入口。** 按覆盖表逐格取指定日期段：对每个公开群组 URL 用 `anyapi.facebook.group.posts` 的 `CHRONOLOGICAL` 翻页；公开主页用 `scrapecreators.x.v1-facebook-profile-posts` 和 `scrapecreators.x.v1-facebook-profile-reels`；需要定向补帖时用 `justoneapi.x.facebook-search-post-v1`。记录群组或主页、排序、页深和实际扫到的日期范围。
+- **日期复核。** 按原帖发布时间判窗；`RECENT_ACTIVITY`、`TOP_POSTS` 只用于补查，重新活跃的旧帖按原发布时间作背景，不计入当期窗口。缺发布时间或只有相对时间的帖子留作线索，不计入覆盖。
+- **备用路径。** 群组列表在指定日期段低产时，改用公开主页帖子或 Reels、群组内搜索、外部搜索 `site:facebook.com` 或 `treg.web.search` 找公开原帖；仍取不回时写明已试入口和受限日期段。
