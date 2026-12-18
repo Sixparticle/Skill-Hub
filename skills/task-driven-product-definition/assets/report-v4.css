@@ -713,6 +713,25 @@ a:hover {
   overflow-wrap: anywhere;
 }
 
+.d-product-image {
+  margin: 12px 0 0;
+}
+
+.d-product-image img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 160px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.d-product-image figcaption {
+  margin-top: 4px;
+}
+
 .d-sales {
   min-width: 102px;
   padding: 10px 11px;
