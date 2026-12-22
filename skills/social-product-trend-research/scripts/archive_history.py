@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS samples (
     PRIMARY KEY (platform, item_id, run_id)
 );
 CREATE INDEX IF NOT EXISTS samples_url ON samples(platform, url);
+CREATE TABLE IF NOT EXISTS sample_materials (
+    run_id TEXT NOT NULL REFERENCES runs(id), platform TEXT NOT NULL, item_id TEXT NOT NULL,
+    material_id TEXT NOT NULL, PRIMARY KEY(run_id,platform,item_id)
+);
 CREATE TABLE IF NOT EXISTS directions (
     id TEXT PRIMARY KEY, signature TEXT NOT NULL UNIQUE, details TEXT NOT NULL,
     first_run TEXT NOT NULL REFERENCES runs(id),
@@ -199,12 +203,18 @@ def record(index, manifest_path, samples_only=False):
     report = archived_file(directory, field(data, "report")) if data.get("report") else None
     file_names = {}
     sample_rows = []
+    material_rows = {}
     for sample in rows(data.get("samples"), "samples"):
         platform, item_id, url = sample_key(sample)
         source_file = field(sample, "file")
         if source_file not in file_names:
             file_names[source_file] = archived_file(directory, source_file)
         sample_rows.append((platform, item_id or url, url or None, file_names[source_file], run_id))
+        material = optional_text(sample, "material_id")
+        if material:
+            key = (run_id, platform, item_id or url)
+            if material_rows.setdefault(key, material) != material:
+                raise ValueError("conflicting material IDs for the same sample")
     directions = rows(data.get("directions"), "directions")
     if directions and not report:
         raise ValueError("delivered directions require an archived report")
@@ -230,6 +240,8 @@ def record(index, manifest_path, samples_only=False):
         db.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?)",
                    (run_id, timestamp, str(directory), report, digest))
         db.executemany("INSERT OR IGNORE INTO samples VALUES (?, ?, ?, ?, ?)", sample_rows)
+        db.executemany("INSERT INTO sample_materials VALUES (?, ?, ?, ?)",
+                       ((*key, value) for key, value in material_rows.items()))
         if variant is not None or experiment is not None:
             db.execute("INSERT INTO run_variants VALUES (?, ?, ?)", (run_id, variant, experiment))
         link_count = 0
@@ -241,14 +253,17 @@ def record(index, manifest_path, samples_only=False):
             if role is not None and role not in LINK_ROLES:
                 raise ValueError(f"problem link role must be one of {sorted(LINK_ROLES)}")
             found = db.execute(
-                "SELECT 1 FROM samples WHERE platform = ? AND "
-                "(item_id = ? OR item_id = ? OR url = ? OR url = ?) LIMIT 1",
-                (platform, item_id, url, item_id, url),
-            ).fetchone()
+                "SELECT DISTINCT s.item_id FROM samples s JOIN runs r ON r.id = s.run_id "
+                "WHERE s.platform = ? AND (s.run_id = ? OR r.as_of < ?) AND "
+                "(? IS NULL OR s.item_id = ?) AND (? IS NULL OR s.url = ? OR s.item_id = ?) LIMIT 2",
+                (platform, run_id, timestamp, item_id or None, item_id, url or None, url, url),
+            ).fetchall()
             if not found:
                 raise ValueError(f"problem link references an unknown sample: {platform}/{item_id or url}")
+            if len(found) != 1:
+                raise ValueError("ambiguous URL, supply the specific sample ID")
             db.execute("INSERT INTO problem_links VALUES (?, ?, ?, ?, ?, ?)",
-                       (run_id, problem_id, platform, item_id or url, role, relation))
+                       (run_id, problem_id, platform, found[0][0], role, relation))
             link_count += 1
         relation_count = 0
         for relation in problem_relations:

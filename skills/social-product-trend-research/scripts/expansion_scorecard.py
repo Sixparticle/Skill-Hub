@@ -1,455 +1,359 @@
 #!/usr/bin/env python3
-"""Rebuild an expansion-trial scorecard from archived samples and request logs.
-
-Supports both the legacy wide-run files (sample-index.json / request-audit.json)
-and the current run files (samples.jsonl / requests.jsonl + net-by-request.json).
-All counts are derived from local records; nothing is fetched or paid.
-"""
-
+"""Recompute an expansion card locally from legacy or normalized archives."""
 import argparse
 from collections import Counter, defaultdict
+from datetime import timedelta
 import json
 import math
-import sqlite3
-from datetime import datetime, timedelta
 from pathlib import Path
+import sqlite3
+
+import trial_history as history
+from review_queue import priority
+from trial_metrics import review_problems, checkpoints
 
 PLATFORMS = ("Reddit", "TikTok", "YouTube", "Facebook")
-LINK_ROLES = {"firsthand", "purchase_concern", "workaround", "counterevidence", "other", "none"}
+DISCOVERY = ("discovery", "discovery_comments")
+BASE_TARGET = 10000
+parse_time = history.timestamp
 
 
 def load_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def load_jsonl(path):
-    with open(path, encoding="utf-8-sig") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
+def lines(path):
+    with path.open(encoding="utf-8-sig") as f:
+        for line in f:
+            if line.strip():
+                yield json.loads(line)
 
 
-def parse_time(value):
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value, tz=datetime.now().astimezone().tzinfo)
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.astimezone()
+def platform(name):
+    return next((p for p in PLATFORMS if p.casefold() in str(name).casefold()), "Other")
 
 
-def endpoint_platform(endpoint, explicit=None):
-    if explicit:
-        return str(explicit).strip()
-    low = str(endpoint or "").lower()
-    for platform in PLATFORMS:
-        if platform.lower() in low:
-            return platform
-    return "Other"
+def text_of(row):
+    return "\n".join(str(v).strip() for v in (row.get("title"), row.get("full") or row.get("body")
+                     or row.get("description") or row.get("excerpt") or row.get("caption"))
+                     if v and str(v).strip().casefold() not in ("[removed]", "[deleted]")).strip()
 
 
-def text_of(sample):
-    return " ".join(str(sample.get(key) or "").strip() for key in ("title", "body", "description")).strip()
+def normalize(row, legacy=False):
+    x = dict(row)
+    x["platform"] = next((p for p in PLATFORMS if p.casefold() == row["platform"].strip().casefold()), None)
+    if x["platform"] is None:
+        raise ValueError("unsupported sample platform")
+    x["id"] = str(row.get("id") or "").strip()
+    x["request"] = str(row.get("sequence") if legacy else row.get("request"))
+    x["text"] = text_of(x)
+    x["body_readable"] = bool(str(x.get("full") or x.get("body") or x.get("description") or "").strip())
+    x["date"] = parse_time(row.get("date") if legacy else row.get("published_at"))
+    if row.get("kind") == "comment" and not x.get("url"):
+        x["url"] = row.get("parent_url")
+    basis = str(row.get("date_basis") or "").casefold()
+    if (basis.startswith(("relative", "unknown", "estimated", "approx"))
+            or row.get("date_verified") is False or
+            (x["platform"] == "YouTube" and not (basis or row.get("date_verified") is True
+                                                or row.get("date_field") in ("publish_date", "publishedAt")))):
+        x["date"] = None
+    if legacy:
+        x["phase"] = "discovery"
+        x["screening_score"] = row.get("score")
+        if row.get("kind") != "comment":
+            x["kind"] = "video" if x["platform"] in ("TikTok", "YouTube") else "post"
+            if row.get("date_basis") != "timestamp":
+                x["date"] = None
+    author = str(row.get("author") or "").strip().casefold()
+    checks = {"no_date": not x["date"], "no_id": not x["id"],
+              "no_author": author in ("", "[deleted]", "[removed]", "deleted", "unknown", "anonymous"),
+              "no_source": str(row.get("source") or "").strip().casefold() in
+              ("", "unknown", "[deleted]", "[removed]") and x["kind"] != "comment",
+              "no_url": not history.canonical(x.get("url")), "no_text": not x["text"]}
+    x["reason"] = next((k for k, bad in checks.items() if bad), None)
+    x["ready"] = not x["reason"]
+    return x
 
 
-def request_platform(request):
-    return request.get("platform") or endpoint_platform(request.get("endpoint"))
-
-
-def read_legacy(run_dir):
-    samples = load_json(run_dir / "sample-index.json")
-    audit = load_json(run_dir / "request-audit.json")
+def read_legacy(directory):
+    posts = load_json(directory / "sample-index.json")
+    full_file = directory / "screening-full-input.json"
+    full = {(r["platform"], str(r["id"])): r for r in load_json(full_file)} if full_file.exists() else {}
+    samples = [normalize(dict(r, **full.get((r["platform"], str(r.get("id"))), {})), True) for r in posts]
+    comments = directory / "comments-index.json"
+    if comments.exists():
+        for c in load_json(comments):
+            p = c.get("platform", "Reddit")
+            extra = full.get((p + " 评论", str(c["id"])), {})
+            samples.append(normalize({**c, **extra, "platform": p, "kind": "comment"}, True))
     requests = []
-    for row in audit:
-        requests.append({
-            "platform": row.get("platform") or endpoint_platform(row.get("endpoint")),
-            "endpoint": row.get("endpoint"),
-            "phase": "discovery",
-            "calls": int(row.get("requests", 1) or 0),
-            "ok": None,
-            "micro": int(row.get("micro", 0) or 0),
-            "rows": row.get("raw"),
-            "in_window": row.get("in_window_before_dedup"),
-            "dedup": row.get("usable"),
-            "kind": row.get("kind"),
-            "entry": row.get("entry"),
-            "sequence": row.get("sequence"),
-        })
-    items = []
-    for row in samples:
-        ready = (row.get("date_basis") == "timestamp" and bool(row.get("date"))
-                 and bool(str(row.get("source") or "").strip())
-                 and bool(str(row.get("url") or "").strip())
-                 and bool(text_of(row)))
-        items.append({
-            "platform": row.get("platform"),
-            "id": str(row.get("id") or ""),
-            "author": row.get("author"),
-            "source": row.get("source"),
-            "url": row.get("url"),
-            "raw_date": row.get("date"),
-            "date": parse_time(row.get("date")),
-            "in_window": True,
-            "kind": "post",
-            "phase": "discovery",
-            "ready": ready,
-            "reason": None if ready else ("relative_date" if row.get("date_basis") != "timestamp" else "no_text"),
-            "request_ref": ("legacy_sequence", row.get("sequence")),
-            "entry": row.get("entry"),
-        })
-    notes = ["legacy sample-index.json has no author column; ready count follows the document's 7,432 after 8 deleted-author records, recomputation may be 7,440"]
-    return {"samples": items, "requests": requests, "format": "legacy", "notes": notes,
-            "window": {"start": None, "end": None}, "segments": None,
-            "comments": None, "request_phase": "discovery",
-            "all_phase_micro": sum(r["micro"] for r in requests)}
+    for r in load_json(directory / "request-audit.json"):
+        requests.append(dict(name=str(r["sequence"]), phase="discovery", endpoint=r["endpoint"],
+                             platform=r.get("platform") or platform(r["endpoint"]), calls=r.get("requests", 1),
+                             micro=r.get("micro"), maximum=r.get("max_micro"), ok=None, raw=r.get("raw"),
+                             in_count=r.get("in_window_before_dedup")))
+    summary = directory / "summary.json"
+    window = load_json(summary).get("window_utc", []) if summary.exists() else []
+    notes = ["Legacy archive only contains retained posts. Raw counts from request audit, later phases unknown."]
+    if not full and any(not r.get("author") for r in posts):
+        notes.append("Missing legacy authors: supply screening-full-input.json to verify eligibility.")
+    return samples, requests, window, None, notes
 
 
-def read_current(run_dir, phase="discovery"):
-    samples_raw = load_jsonl(run_dir / "samples.jsonl")
-    requests_raw = load_jsonl(run_dir / "requests.jsonl")
-    net_path = run_dir / "net-by-request.json"
-    net = {row["name"]: row for row in load_json(net_path)} if net_path.exists() else {}
-
-    requests = []
-    for row in requests_raw:
-        if row.get("phase") not in (phase, "discovery_comments"):
-            continue
-        name = row.get("name")
-        hit = net.get(name, {})
-        meta = row.get("meta") or {}
-        requests.append({
-            "platform": endpoint_platform(row.get("endpoint"), row.get("platform")),
-            "endpoint": row.get("endpoint"),
-            "phase": row.get("phase"),
-            "calls": 1,
-            "ok": row.get("status") == "ok",
-            "micro": int(meta.get("charged_micro", 0) or 0),
-            "rows": hit.get("rows"),
-            "in_window": hit.get("inwin") if "inwin" in hit else hit.get("in30"),
-            "dedup": None,
-            "name": name,
-            "body": row.get("body") or row.get("query"),
-        })
-
-    request_by_name = {r.get("name"): r for r in requests_raw if r.get("name")}
-    items = []
-    for row in samples_raw:
-        kind = row.get("kind")
-        if kind not in ("post", "video", "comment"):
-            continue
-        platform = row.get("platform")
-        published = row.get("published_at")
-        in_window = bool(row.get("inwin")) if "inwin" in row else True
-        text = text_of(row)
-        if kind == "comment":
-            ready = False
-            reason = "comment"
-        else:
-            checks = {
-                "no_date": not published,
-                "no_author": not str(row.get("author") or "").strip(),
-                "no_source": not str(row.get("source") or "").strip(),
-                "no_url": not str(row.get("url") or "").strip(),
-                "no_text": not text,
-            }
-            failed = next((name for name, bad in checks.items() if bad), None)
-            ready = failed is None and in_window
-            reason = failed if failed else (None if in_window else "out_of_window")
-        name = row.get("request")
-        req = request_by_name.get(name, {})
-        items.append({
-            "platform": platform,
-            "id": str(row.get("id") or ""),
-            "author": row.get("author"),
-            "source": row.get("source"),
-            "url": row.get("url"),
-            "raw_date": published,
-            "date": parse_time(row.get("published_beijing") or published),
-            "in_window": in_window,
-            "kind": kind,
-            "phase": row.get("phase"),
-            "ready": ready,
-            "reason": reason,
-            "request_ref": ("name", name),
-            "entry": req.get("endpoint"),
-        })
-
-    comments = [x for x in items if x["kind"] == "comment"]
-    items = [x for x in items if x["kind"] in ("post", "video")]
-    # Keep only discovery samples for the trial scorecard; fixed/targeted are recorded separately.
-    if any(x.get("phase") is not None for x in items):
-        items = [x for x in items if x.get("phase") == phase]
-    if comments:
-        comments = [x for x in comments if x.get("phase") in (phase, "discovery_comments", None)]
-
-    window = None
-    segments = None
-    plan_path = run_dir / "coverage-plan.json"
-    if plan_path.exists():
-        plan = load_json(plan_path)
-        window = {"start": plan.get("window_start"), "end": plan.get("window_end")}
-        segments = plan.get("segments")
-    all_micro = sum(int((r.get("meta") or {}).get("charged_micro", 0) or 0) for r in requests_raw)
-    return {"samples": items, "requests": requests, "format": "current", "notes": [],
-            "window": window, "segments": segments, "comments": comments,
-            "all_phase_micro": all_micro, "request_phase": phase}
-
-
-def make_segments(window_start, window_end, days_spec=None):
-    start = parse_time(window_start)
-    end = parse_time(window_end)
-    if not start or not end or end <= start:
-        return []
-    if days_spec:
-        lengths = [int(x) for x in str(days_spec).split(",") if str(x).strip()]
+def read_current(directory):
+    records = list(lines(directory / "requests.jsonl"))
+    if records and all(r.get("attempt_no") is not None for r in records):
+        if any(type(r["attempt_no"]) is not int or r["attempt_no"] < 1 for r in records):
+            raise ValueError("attempt numbers must be positive integers")
+        if len({r["attempt_no"] for r in records}) != len(records):
+            raise ValueError("attempt numbers must be unique")
+        records.sort(key=lambda r: r["attempt_no"])
+        order = "attempt_no"
     else:
-        total_days = (end - start).total_seconds() / 86400
-        lengths = []
-        left = total_days
-        while left > 1e-6:
-            step = min(7.0, left)
-            lengths.append(int(round(step)) if abs(step - round(step)) < 1e-6 else step)
-            left -= step
-    segments = []
-    cursor = start
-    for length in lengths:
-        nxt = cursor + timedelta(days=length)
-        segments.append({"start": cursor, "end": nxt, "days": length})
-        cursor = nxt
-    if segments:
-        segments[-1]["end"] = max(segments[-1]["end"], end)
-    total_days = (end - start).total_seconds() / 86400
-    for seg in segments:
-        seg["check_line"] = math.ceil(BASE_TARGET * seg["days"] / (len(PLATFORMS) * total_days))
-    return segments
-
-
-def load_segments(parsed, args):
-    if args.window_start and args.window_end:
-        return make_segments(args.window_start, args.window_end, args.segment_days)
-    if parsed.get("segments"):
-        out = []
-        for seg in parsed["segments"]:
-            out.append({"start": parse_time(seg.get("start")), "end": parse_time(seg.get("end")),
-                        "days": seg.get("days"), "check_line": seg.get("check_line")})
-        return out
-    window = parsed.get("window") or {}
-    if window.get("start") and window.get("end"):
-        return make_segments(window["start"], window["end"], args.segment_days)
-    return []
-
-
-def grid_counts(ready_items, segments):
-    rows = defaultdict(int)
-    for item in ready_items:
-        when = item.get("date")
-        if not when:
+        order = "file order (approximate, no complete attempt_no sequence)"
+    requests = []
+    for i, r in enumerate(records):
+        meta = r.get("meta") or {}
+        if meta.get("charged_micro") is None:
+            meta = r.get("_treg") or {}
+        requests.append(dict(name=str(r.get("name") or f"unnamed-{i}"), endpoint=r["endpoint"],
+                             platform=r.get("platform") or platform(r["endpoint"]), calls=1,
+                             phase=r.get("phase") or "discovery", micro=meta.get("charged_micro"),
+                             maximum=r.get("max_micro"), ok=r.get("status") == "ok"))
+    by_name = {r["name"]: r for r in requests}
+    samples = []
+    for r in lines(directory / "samples.jsonl"):
+        if r.get("kind") not in ("post", "video", "comment"):
             continue
-        for idx, seg in enumerate(segments):
-            if seg["start"] <= when < seg["end"] or (idx == len(segments) - 1 and seg["start"] <= when <= seg["end"]):
-                rows[(item["platform"], idx)] += 1
+        req = by_name.get(str(r.get("request")))
+        r["phase"] = r.get("phase") or (req["phase"] if req else "discovery")
+        if req and r["phase"] != req["phase"]:
+            raise ValueError("sample and request phases disagree")
+        samples.append(normalize(r))
+    f = directory / "coverage-plan.json"
+    plan = load_json(f) if f.exists() else {}
+    return samples, requests, [plan.get("window_start"), plan.get("window_end")], plan.get("segments"), [
+        "Attempt order: " + order, "Rows count normalized posts/videos, not unparsed provider payloads."]
+
+
+def make_segments(start, end, spec=None):
+    days = (end-start).total_seconds()/86400
+    lengths = [float(v) for v in spec.split(",")] if spec else []
+    if spec and (not all(v > 0 for v in lengths) or not math.isclose(sum(lengths), days, abs_tol=1e-5)):
+        raise ValueError("--segment-days must cover the requested window")
+    if not spec:
+        left = days
+        while left > 1e-8:
+            lengths.append(min(7, left))
+            left -= lengths[-1]
+    result = []
+    for span in lengths:
+        nxt = start + timedelta(days=span)
+        result.append((start, nxt, math.ceil(BASE_TARGET * span/(len(PLATFORMS)*days))))
+        start = nxt
+    return result
+
+
+def grid_counts(items, segments):
+    counts = Counter()
+    for x in items:
+        for i, (a, b, _) in enumerate(segments):
+            if a <= x["date"] < b or (i == len(segments)-1 and x["date"] == b):
+                counts[x["platform"], i] += 1
                 break
-    table = {}
-    for platform in PLATFORMS:
-        counts = [rows[(platform, i)] for i in range(len(segments))]
-        passed = sum(1 for i, value in enumerate(counts) if value >= segments[i]["check_line"])
-        table[platform] = {"counts": counts, "check_lines": [s["check_line"] for s in segments],
-                           "cells_passed": passed, "cells_total": len(segments)}
-    return table
+    grid = {}
+    for p in PLATFORMS:
+        values = [counts[p, i] for i in range(len(segments))]
+        limits = [s[2] for s in segments]
+        grid[p] = dict(counts=values, check_lines=limits,
+                       deficits=[max(0, b-a) for a, b in zip(values, limits)],
+                       cells_passed=sum(a >= b for a, b in zip(values, limits)), cells_total=len(segments))
+    return grid
+
+
+def deduplicate(rows):
+    # Union all ID, canonical-link and manually confirmed material matches, including bridges.
+    parent = list(range(len(rows)))
+    def root(i):
+        while i != parent[i]:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    keys = {}
+    for i, x in enumerate(rows):
+        for k in history.tokens(x):
+            if k in keys:
+                parent[root(i)] = root(keys[k])
+            keys[k] = i
+    selected = {}
+    for i, x in enumerate(rows):
+        group = root(i)
+        if group not in selected or (x["ready"] and not selected[group]["ready"]):
+            selected[group] = x
+    for i, x in enumerate(rows):
+        rep = selected[root(i)]
+        if x is not rep:
+            rep.setdefault("also_seen", []).append(x)
+    return list(selected.values())
 
 
 def archive_overlap(ready_items, run_dir, run_id, index_path):
-    if not index_path or not Path(index_path).exists():
+    if not index_path:
         return None
-    db = sqlite3.connect(index_path)
-    try:
-        runs = [(r[0], r[1]) for r in db.execute("SELECT id, as_of FROM runs ORDER BY as_of, id")]
-        if not runs:
-            return None
-        rid = run_id or run_dir.name
-        keys = {(item["platform"].lower(), item["id"]) for item in ready_items}
-        if rid in {r[0] for r in runs}:
-            order = [r[0] for r in runs]
-            prior = order[:order.index(rid)]
-            peer = set()
-            for prior_id in prior:
-                peer |= {(p, i) for p, i in db.execute("SELECT platform, item_id FROM samples WHERE run_id = ?", (prior_id,))}
-            scope = f"prior runs before {rid}"
-        else:
-            peer = {(p, i) for p, i in db.execute("SELECT platform, item_id FROM samples")}
-            scope = "all archived samples (run id not found in index)"
-        if not keys:
-            return {"scope": scope, "ready": 0, "overlap": 0, "overlap_rate": 0, "first_seen": 0}
-        inter = keys & peer
-        return {
-            "scope": scope,
-            "ready": len(keys),
-            "overlap": len(inter),
-            "overlap_rate": round(len(inter) / len(keys) * 100, 1),
-            "first_seen": len(keys) - len(inter),
-            "first_seen_rate": round((len(keys) - len(inter)) / len(keys) * 100, 1),
-            "overlap_by_platform": dict(Counter(p for p, _ in inter)),
-        }
-    finally:
-        db.close()
+    snap = history.build(index_path, current=run_id or Path(run_dir).name)
+    return history.summarize(ready_items, snap)
 
 
-def evaluate(parsed, args):
-    requests = parsed["requests"]
-    samples = parsed["samples"]
-    entry = defaultdict(lambda: {"platform": "", "endpoint": "", "calls": 0, "ok": 0, "ok_known": False,
-                                 "micro": 0, "rows": 0, "rows_known": False,
-                                 "in_window": 0, "in_window_known": False, "ready": 0, "support": False})
-    for req in requests:
-        key = (req["platform"], req["endpoint"])
-        g = entry[key]
-        g["platform"], g["endpoint"] = key
-        g["calls"] += req.get("calls", 0) or 0
-        if req.get("phase") == "discovery_comments":
-            g["support"] = True
-        if req.get("ok") is not None:
-            g["ok_known"] = True
-            g["ok"] += int(bool(req.get("ok")))
-        g["micro"] += int(req.get("micro", 0) or 0)
-        if req.get("rows") is not None:
-            g["rows_known"] = True
-            g["rows"] += int(req.get("rows") or 0)
-        if req.get("in_window") is not None:
-            g["in_window_known"] = True
-            g["in_window"] += int(req.get("in_window") or 0)
+def entries(requests, raw, dated, ready, legacy):
+    result = []
+    by_request = {r["name"]: r for r in requests}
+    grouped = defaultdict(list)
+    for r in requests:
+        grouped[r["platform"], r["endpoint"]].append(r)
+    cost = sum(r["micro"] or 0 for r in requests)
+    raw_by = Counter(x["request"] for x in raw)
+    dated_by = Counter(x["request"] for x in dated)
+    ready_by = Counter(x["request"] for x in ready)
+    for (p, ep), group in grouped.items():
+        names = {r["name"] for r in group}
+        count = sum(r["calls"] for r in group)
+        micro = sum(r["micro"] or 0 for r in group)
+        n = sum(ready_by[k] for k in names)
+        known = all(r["micro"] is not None for r in group)
+        income = sum(r["raw"] or 0 for r in group) if legacy else sum(raw_by[k] for k in names)
+        in_count = None if legacy else sum(dated_by[k] for k in names)
+        result.append(dict(platform=p, endpoint=ep, calls=count,
+                           ok=None if legacy else sum(r["ok"] for r in group), micro=micro,
+                           usd=micro/1e6, cost_complete=known, rows=income, in_window=in_count,
+                           ready=n, ready_per_call=round(n/count, 2) if count else None,
+                           cost_per_1000_ready=round(micro/1000/n, 5) if n and known else None,
+                           share_spend_pct=round(micro/cost*100, 1) if cost else None,
+                           share_ready_pct=round(n/len(ready)*100, 1) if ready else None))
+    return sorted(result, key=lambda r: -r["ready"]), len([x for x in ready if x["request"] not in by_request])
 
-    unique = {}
-    for item in samples:
-        if not item.get("in_window", True):
-            continue
-        key = (item["platform"], item["id"])
-        if key not in unique or (item.get("ready") and not unique[key].get("ready")):
-            unique[key] = item
-    ready_items = [item for item in unique.values() if item.get("ready")]
-    request_endpoint = {}
-    for req in requests:
-        if req.get("name"):
-            ref = ("name", req.get("name"))
-        else:
-            ref = ("legacy_sequence", req.get("sequence"))
-        request_endpoint[ref] = (req["platform"], req["endpoint"])
-    for item in ready_items:
-        key = request_endpoint.get(item.get("request_ref"))
-        if key and key in entry:
-            entry[key]["ready"] += 1
-    total_calls = sum(g["calls"] for g in entry.values())
-    total_micro = sum(g["micro"] for g in entry.values())
-    total_ready = len(ready_items)
-    entries = []
-    for g in entry.values():
-        entries.append({
-            "platform": g["platform"], "endpoint": g["endpoint"], "calls": g["calls"],
-            "ok": g["ok"] if g["ok_known"] else None,
-            "micro": g["micro"], "usd": round(g["micro"] / 1e6, 6),
-            "rows": g["rows"] if g["rows_known"] else None,
-            "in_window": g["in_window"] if g["in_window_known"] else None,
-            "ready": g["ready"],
-            "ready_per_call": round(g["ready"] / g["calls"], 2) if g["calls"] else 0,
-            "cost_per_1000_ready": round(g["micro"] / 1e6 / g["ready"] * 1000, 4) if g["ready"] else None,
-            "share_spend_pct": round(g["micro"] / total_micro * 100, 1) if total_micro else None,
-            "share_ready_pct": round(g["ready"] / total_ready * 100, 1) if total_ready else None,
-        })
-    entries.sort(key=lambda r: (-r["ready"], r["endpoint"] or ""))
 
-    unique = {}
-    for item in samples:
-        if not item.get("in_window", True):
-            continue
-        unique.setdefault((item["platform"], item["id"]), item)
-    dedup_total = len(unique)
-    loss = Counter()
-    for item in unique.values():
-        if not item.get("ready"):
-            loss[item.get("reason") or "not_ready"] += 1
-    if parsed.get("comments") is not None:
-        comment_items = {}
-        for item in parsed["comments"]:
-            if item.get("in_window", True):
-                comment_items.setdefault((item["platform"], item["id"]), item)
-        comments_fetched = len(parsed["comments"])
-        comments_total = len(comment_items)
-        comments_ready = len(comment_items)
+def reading_queue(ready, output, strategy):
+    rows = []
+    for x in ready:
+        score, signals = priority(x["text"])
+        prior = x.get("screening_score")
+        if type(prior) not in (float, int) or not math.isfinite(prior):
+            prior = None
+        rows.append(dict(platform=x["platform"], id=x["id"], ref=x.get("ref"), priority=score,
+                         signals=signals, request=x["request"], body=x["body_readable"],
+                         archived_score=prior, chars=len(x["text"])))
+    if strategy == "auto":
+        strategy = "archived" if rows and all(x["archived_score"] is not None for x in rows) else "arrival"
+    if strategy == "archived" and any(x["archived_score"] is None for x in rows):
+        raise ValueError("archived order requires a numeric screening score on every ready record")
+    for col, rank in (("archived_score", "archived_rank"), ("priority", "priority_rank")):
+        if all(x[col] is not None for x in rows):
+            ranked = sorted(rows, key=lambda x: (-x[col], x["ref"] or x["id"], x["platform"]))
+            for i, x in enumerate(ranked, 1):
+                x[rank] = i
+    if strategy != "arrival":
+        rows.sort(key=lambda x: x[strategy + "_rank"])
+    output.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return strategy
+
+
+def evaluate(directory, args):
+    legacy = args.format == "legacy" or (args.format == "auto" and not (directory / "samples.jsonl").exists())
+    samples, reqs, window, plan, notes = (read_legacy if legacy else read_current)(directory)
+    if len({x["name"] for x in reqs}) != len(reqs):
+        raise ValueError("unique request names required")
+    if any(r["calls"] != 1 for r in reqs):
+        raise ValueError("use one request per attempt to reconstruct checkpoints")
+    if bool(args.window_start) != bool(args.window_end):
+        raise ValueError("supply both window bounds")
+    lo, hi = map(parse_time, (args.window_start, args.window_end) if args.window_start else window or (None, None))
+    if not lo or not hi or hi <= lo:
+        raise ValueError("supply a valid start and end including timezone")
+    if plan and not args.window_start and not args.segment_days:
+        segments = [(parse_time(s["start"]), parse_time(s["end"]), s["check_line"]) for s in plan]
+        if (segments[0][0] != lo or segments[-1][1] < hi or
+                any(a is None or b is None or b <= a for a, b, _ in segments) or
+                any(i[1] != j[0] for i, j in zip(segments, segments[1:]))):
+            raise ValueError("plan segments must be contiguous and cover the window")
     else:
-        comments_fetched = None
-        comments_total = None
-        comments_ready = None
-    distinct_sources = len({(x["platform"], x["source"]) for x in ready_items if x.get("source")})
-    distinct_authors = len({(x["platform"], x["author"]) for x in ready_items if x.get("author")})
-    top10 = Counter((x["platform"], x["source"]) for x in ready_items if x.get("source")).most_common(10)
-    platform_ready = Counter(x["platform"] for x in ready_items)
-    requests_total = sum(1 for _ in requests)
-    request_phase = parsed.get("request_phase", "discovery")
-    funnel = {
-        "calls": total_calls,
-        "discovery_calls": sum(int(r.get("calls", 1) or 0) for r in requests if r.get("phase") == request_phase),
-        "comment_calls": sum(int(r.get("calls", 1) or 0) for r in requests if r.get("phase") == "discovery_comments"),
-        "requests": requests_total,
-        "charged_micro": total_micro,
-        "charged_usd": round(total_micro / 1e6, 5),
-        "raw_rows": sum(g["rows"] for g in entry.values() if not g["support"]),
-        "rows_complete": all(g["rows_known"] for g in entry.values() if not g["support"]),
-        "in_window_before_dedup": sum(g["in_window"] for g in entry.values() if not g["support"]),
-        "in_window_complete": all(g["in_window_known"] for g in entry.values() if not g["support"]),
-        "dedup_in_window": dedup_total,
-        "screening_ready": total_ready,
-        "screening_ready_rate_of_dedup_pct": round(total_ready / dedup_total * 100, 1) if dedup_total else None,
-        "loss_reasons": dict(loss),
-        "comments": comments_total,
-        "comments_fetched": comments_fetched,
-        "comments_in_window": comments_ready,
-        "distinct_sources": distinct_sources,
-        "distinct_authors": distinct_authors,
-        "top10_source_share_pct": round(sum(v for _, v in top10) / total_ready * 100, 1) if total_ready else None,
-        "platform_ready": dict(platform_ready),
-        "platform_share_pct": {p: round(platform_ready.get(p, 0) / total_ready * 100, 1) if total_ready else 0 for p in PLATFORMS},
-    }
-    budget = args.budget
-    reserve = args.reserve
-    cost_per_1000 = total_micro / 1e6 / total_ready * 1000 if total_ready else None
-    cost_per_1000 = round(cost_per_1000, 5) if cost_per_1000 is not None else None
-    budget_view = {
-        "cap_usd": budget, "reserve_usd": reserve,
-        "cost_per_1000_ready": cost_per_1000,
-        "ready_per_dollar": round(total_ready / (total_micro / 1e6)) if total_micro else None,
-        "target": args.target,
-        "projected_cost_for_target": round(args.target * cost_per_1000 / 1000, 4) if cost_per_1000 is not None else None,
-        "wide_available_after_reserve": round(max(0.0, budget - reserve), 3),
-        "ready_from_available_budget": round(max(0.0, budget - reserve) / cost_per_1000 * 1000, 0) if cost_per_1000 else None,
-        "remaining_after_actual_and_reserve": round(budget - total_micro / 1e6 - reserve, 5),
-        "all_phase_charged_usd": round(parsed.get("all_phase_micro", total_micro) / 1e6, 5),
-        "unallocated_after_all_phase": round(budget - parsed.get("all_phase_micro", total_micro) / 1e6, 5),
-    }
-    segments = load_segments(parsed, args)
-    grid = grid_counts(ready_items, segments) if segments else None
-    overlap = archive_overlap(ready_items, args.run_dir, args.run_id, args.archive_index)
+        segments = make_segments(lo, hi, args.segment_days)
+    if args.window_start:
+        notes.append("Filtered evidence only. Costs and attempts cover the original acquisition.")
+    wide = [r for r in reqs if r["phase"] in DISCOVERY]
+    order = {r["name"]: i for i, r in enumerate(wide)}
+    in_scope = [x for x in samples if x["date"] and lo <= x["date"] <= hi]
+    discovery = [x for x in samples if x["phase"] == "discovery" and x["kind"] != "comment"]
+    dated = [x for x in in_scope if x["phase"] == "discovery" and x["kind"] != "comment"]
+    dated.sort(key=lambda x: order.get(x["request"], len(wide)))
+    locatable = [x for x in dated if x["id"] or history.canonical(x.get("url"))]
+    unique = deduplicate(locatable)
+    ready = [x for x in unique if x["ready"]]
+    comments = [x for x in samples if x["phase"] in DISCOVERY and x["kind"] == "comment"]
+    # Replies can share the parent URL. Only the platform comment ID identifies a comment.
+    valid_comments = list({(x["platform"], x["id"]): x for x in reversed(comments)
+                           if x["id"] and x["date"] and lo <= x["date"] <= hi}.values())
+    by_entry, unmatched = entries(wide, discovery, dated, ready, legacy)
+    sources = Counter((x["platform"], x["source"]) for x in ready)
+    authors = {(x["platform"], x["author"]) for x in ready}
+    n = len(ready)
+    platforms = Counter(x["platform"] for x in ready)
+    amount = sum(r["micro"] or 0 for r in wide)
+    row_total = sum((r.get("raw") or 0) for r in wide) if legacy else len(discovery)
+    before_count = None if legacy else len(dated)
+    result = dict(calls=len(wide), requests=len(wide),
+                  discovery_calls=sum(r["phase"] == "discovery" for r in wide),
+                  comment_calls=sum(r["phase"] == "discovery_comments" for r in wide),
+                  charged_micro=amount, charged_usd=amount/1e6,
+                  cost_complete=all(r["micro"] is not None for r in wide),
+                  raw_rows=row_total, rows_complete=not legacy or all(r.get("raw") is not None for r in wide),
+                  in_window_before_dedup=before_count, in_window_complete=not legacy,
+                  unverified_date_rows=sum(x["date"] is None for x in discovery),
+                  unverified_marked_in_window=len({(x["platform"], x["id"]) for x in discovery
+                        if x["date"] is None and (legacy or x.get("inwin"))}),
+                  unlocatable=len(dated)-len(locatable), dedup_in_window=len(unique), screening_ready=n,
+                  screening_ready_rate_of_dedup_pct=round(100*n/len(unique), 4) if unique else None,
+                  loss_reasons=dict(Counter(x["reason"] for x in unique if not x["ready"])),
+                  comments_fetched=len(comments), comments_in_window=len(valid_comments), comments=len(valid_comments),
+                  distinct_sources=len(sources), distinct_authors=len(authors),
+                  top10_source_share_pct=round(100*sum(c for _, c in sources.most_common(10))/n, 1) if n else None,
+                  platform_ready={p: platforms[p] for p in PLATFORMS},
+                  platform_share_pct={p: round(platforms[p]*100/n, 1) if n else None for p in PLATFORMS},
+                  platform_sources=dict(Counter(p for p, _ in sources)), unmatched_ready=unmatched,
+                  platform_authors=dict(Counter(p for p, _ in authors)),
+                  nonempty_body=sum(x["body_readable"] for x in ready),
+                  languages=dict(Counter(x.get("language") or "unknown" for x in ready)))
+    if legacy:
+        result["provider_in_window_before_dedup"] = sum(r.get("in_count") or 0 for r in wide)
+        notes.append("Reliable pre-dedup count unknown. Prior provider window totals may include relative dates.")
+    rid = args.run_id or directory.name
+    snap = None
+    if args.history:
+        snap = load_json(args.history)
+    elif args.archive_index:
+        snap = history.build(args.archive_index, current=rid, previous=args.previous_run, zone=hi.tzinfo)
+    if snap is not None:
+        history.verify(snap, hi, rid)
+    else:
+        notes.append("No history supplied: first-seen metrics unknown.")
+    overlap = history.summarize(ready, snap)
+    ledger = load_json(args.review) if args.review else {}
+    metrics, discovered = review_problems(ledger, in_scope, ready, snap, amount, reqs)
+    batches, budget = checkpoints(reqs, ready, unique, snap, discovered, ledger, args, legacy,
+                                  valid_comments, segments)
+    strategy = None
+    if args.queue_output:
+        strategy = reading_queue(ready, args.queue_output, getattr(args, "queue_order", "auto"))
     status = None
-    if args.screening_audit and Path(args.screening_audit).exists():
-        audit = load_json(args.screening_audit)
-        status = dict(Counter(x.get("status") for x in audit))
-    return {
-        "run_dir": str(args.run_dir),
-        "format": parsed["format"],
-        "window": parsed.get("window"),
-        "funnel": funnel,
-        "entries": entries,
-        "date_grid": grid,
-        "archive_overlap": overlap,
-        "budget": budget_view,
-        "screening_status": status,
-        "notes": parsed.get("notes", []),
-    }
-
-
-BASE_TARGET = 10000
+    if args.screening_audit:
+        active = {x.get("ref") for x in ready if x.get("ref")}
+        status = dict(Counter(x.get("status") for x in load_json(args.screening_audit)
+                              if x.get("ref") in active))
+    return dict(run_dir=str(directory), run_id=rid, queue_order=strategy, format="legacy" if legacy else "current",
+                window=dict(start=lo.isoformat(), end=hi.isoformat()), funnel=result,
+                entries=by_entry, date_grid=grid_counts(unique, segments),
+                ready_date_grid=grid_counts(ready, segments), archive_overlap=overlap,
+                budget=budget, checkpoints=batches, checkpoint_scope="retrospective with final deduplication",
+                problems=metrics, screening_status=status, notes=notes)
 
 
 def main():
@@ -457,36 +361,33 @@ def main():
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--format", choices=("auto", "legacy", "current"), default="auto")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--archive-index", type=Path)
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--archive-index", type=Path)
+    sources.add_argument("--history", type=Path, help="frozen trial_history.py snapshot")
     parser.add_argument("--run-id")
+    parser.add_argument("--previous-run")
+    parser.add_argument("--review", type=Path, help="problem and checkpoint ledger")
+    parser.add_argument("--queue-output", type=Path, help="optional local JSONL, every ready ID in reading order")
+    parser.add_argument("--queue-order", choices=("auto", "archived", "arrival", "priority"), default="auto",
+                        help="auto preserves complete archived scores, otherwise arrival. Priority is exploratory.")
     parser.add_argument("--screening-audit", type=Path)
     parser.add_argument("--window-start")
     parser.add_argument("--window-end")
-    parser.add_argument("--segment-days", help="comma-separated segment lengths in days, e.g. 7,7,7,7,2")
+    parser.add_argument("--segment-days")
     parser.add_argument("--budget", type=float, default=3.0)
     parser.add_argument("--reserve", type=float, default=1.5)
     parser.add_argument("--target", type=int, default=30000)
     args = parser.parse_args()
     try:
-        run_dir = args.run_dir
-        if not run_dir.is_dir():
-            raise ValueError(f"run directory not found: {run_dir}")
-        fmt = args.format
-        if fmt == "auto":
-            if (run_dir / "samples.jsonl").exists() and (run_dir / "requests.jsonl").exists():
-                fmt = "current"
-            elif (run_dir / "sample-index.json").exists() and (run_dir / "request-audit.json").exists():
-                fmt = "legacy"
-            else:
-                raise ValueError("cannot detect sample/request files in run directory; pass --format")
-        parsed = read_legacy(run_dir) if fmt == "legacy" else read_current(run_dir)
-        result = evaluate(parsed, args)
-    except (OSError, ValueError, KeyError) as error:
-        parser.exit(1, f"scorecard error: {error}\n")
-    text = json.dumps(result, ensure_ascii=False, indent=2)
-    if args.output:
-        args.output.write_text(text + "\n", encoding="utf-8")
-    print(text)
+        if args.target <= 0 or not all(math.isfinite(v) and v >= 0 for v in (args.reserve, args.budget)):
+            raise ValueError("invalid budget or target")
+        result = evaluate(args.run_dir, args)
+        text = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)
+        if args.output:
+            args.output.write_text(text + "\n", encoding="utf-8")
+        print(text)
+    except (ValueError, OSError, TypeError, KeyError, sqlite3.Error) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

@@ -88,13 +88,15 @@ def trend(weeks):
 
 
 def compare(count_gates, rank, peer_count, covered, thresholds):
+    if covered is not True:
+        return "pending"
     if rank is not None and count_gates[1] and peer_count >= 40 and rank >= thresholds[1]:
         return LEVELS[2]
     if rank is not None and count_gates[0] and rank >= thresholds[0]:
         return LEVELS[1]
-    if covered and not count_gates[0]:
+    if not count_gates[0]:
         return LEVELS[0]
-    if not covered or rank is None:
+    if rank is None:
         return "pending"
     return LEVELS[0]
 
@@ -160,6 +162,17 @@ def evaluate_platform(sample, as_of, days=28):
         "authors": len(authors),
         "threads": len(threads),
         "independent_threads": spread_threads,
+        "gaps": {
+            "spread_coverage_missing": sample.get("spread_covered") is not True,
+            "resonance_coverage_missing": sample.get("resonance_covered") is not True,
+            "spread_authors_to_hot": max(0, SPREAD[0][0] - len(authors)),
+            "independent_threads_to_hot": max(0, SPREAD[0][1] - spread_threads),
+            "peak_commenters_to_hot": max(0, RESONANCE[0][0] -
+                                          (peak if comparable_peak is None else comparable_peak)),
+            "spread_peers_p90_p95": [max(0, n-len(peers)) for n in (20, 40)],
+            "resonance_peers_p90_p95": [max(0, n-len(resonance_peers)) for n in (20, 40)],
+            "missing_week_slots": sum(w is None for w in sample.get("weekly_panel", [None]*5)),
+        },
         "spread": {
             "level": spread,
             "count_gate": spread_gates[0],

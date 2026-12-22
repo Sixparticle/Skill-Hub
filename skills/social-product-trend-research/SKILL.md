@@ -31,10 +31,10 @@ description: 从 TikTok、Reddit、YouTube 和 Facebook 的公开帖子、视频
 ## 按任务读取
 
 - **实时采样、周报或估价。** 读[采样、留档与计费](references/collection.md)，按涉及的平台查[分平台采样策略](references/platform-sampling.md)。仅估价时核对目录报价和调用规模。用户明确要求定时采集或推送时，按其频率、时区和目标使用可用工具。
-- **广采扩量、记分卡或回测。** 读[扩量计划与入口分配](references/collection.md#扩量计划与入口分配)、[可初筛口径与扩量记分卡](references/collection.md#可初筛口径与扩量记分卡)和[分平台扩量入口](references/platform-sampling.md#扩量入口与成本基准)。用 `python <Skill目录>/scripts/expansion_scorecard.py --run-dir <运行目录> --output <记分卡.json>` 复算分层数量、入口成本、日期段覆盖、跨轮重叠与预算余量；同一批输入可用于新旧版本的离线对照。
+- **广采扩量、记分卡或回测。** 读[扩量计划](references/collection.md#扩量计划与入口分配)、[平台入口](references/platform-sampling.md#扩量入口与成本基准)和[冻结历史、盲审与离线复算](references/trials.md)。先用 `scripts/expansion_scorecard.py` 统一核时、去重及对账。历史重筛单列，比较阅读顺序时保留原队列和低分抽查。只有同窗、共用冻结历史、同额实付、独立采集并完成盲审的两组才计算当期需求净增。
 - **判定热度或回测。** 读[问题热度标准和离线计算](references/hotness.md)。历史回测锁定原截止时间。复核评论如何参与问题判断时，按[评论归纳与补证](references/collection.md#评论归纳与补证)回放归档。需要复现旧版同形态门槛时读[历史口径](references/legacy-hotness.md)。
 - **Amazon US 核验。** 当期选品研究和周报每轮必做。读[亚马逊美国站核验](references/amazon-us.md)，逐项核验主报告中通过筛选且形态明确的方向；精准检索未命中时按其中的相邻需求分支查到代表 ASIN 销量为止。纯预算估算只估价，纯历史回测使用原截止时间和经审计样本。
-- **离线复判。** 用户要求只用本轮归档时，锁定原截止时间和方向清单，按[离线复判](references/collection.md#离线复判)重做形态判断和供给证据判读。只读取已有样本与市场记录，输出单独的复判台账和报告。
+- **离线复判。** 用户要求只用本轮归档时，锁定原截止时间和方向清单，按[离线复判](references/collection.md#离线复判)重做形态判断和供给证据判读。只读取已有样本与市场记录，输出单独的复判台账和报告。 允许重筛旧原文时另建清单，保留原快照。只做离线工作时使用原档，不触发新采集或市场请求。
 
 ## 执行顺序
 
