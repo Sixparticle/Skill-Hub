@@ -30,9 +30,33 @@ CREATE TABLE IF NOT EXISTS directions (
     first_run TEXT NOT NULL REFERENCES runs(id),
     last_run TEXT NOT NULL REFERENCES runs(id)
 );
+CREATE TABLE IF NOT EXISTS run_variants (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id),
+    variant TEXT, experiment TEXT
+);
+CREATE TABLE IF NOT EXISTS problem_links (
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    problem_id TEXT NOT NULL, platform TEXT NOT NULL, item_id TEXT NOT NULL,
+    role TEXT, relation TEXT,
+    PRIMARY KEY (run_id, problem_id, platform, item_id)
+);
+CREATE INDEX IF NOT EXISTS problem_links_problem ON problem_links(problem_id);
+CREATE TABLE IF NOT EXISTS problem_relations (
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    kind TEXT NOT NULL, source_problem TEXT NOT NULL, target_problem TEXT NOT NULL,
+    reason TEXT,
+    PRIMARY KEY (run_id, kind, source_problem, target_problem)
+);
+CREATE TABLE IF NOT EXISTS forms (
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    form_id TEXT NOT NULL, problem_id TEXT NOT NULL, details TEXT NOT NULL,
+    PRIMARY KEY (run_id, form_id)
+);
 """
 
 DIRECTION_FIELDS = ("scenario", "task", "obstacle", "form")
+LINK_ROLES = {"firsthand", "purchase_concern", "workaround", "counterevidence", "other", "none"}
+RELATION_KINDS = {"merge", "split"}
 
 
 def archive_root():
@@ -79,20 +103,51 @@ def signature(direction):
     return json.dumps(parts, ensure_ascii=False)
 
 
+def optional_text(record, key):
+    value = record.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{key} must be a nonempty string when provided")
+    return value.strip()
+
+
+def link_key(link):
+    platform = field(link, "platform").casefold()
+    item_id = link.get("id") or link.get("sample_id") or ""
+    url = link.get("url") or ""
+    if not isinstance(item_id, str) or not isinstance(url, str) or not (item_id.strip() or url.strip()):
+        raise ValueError("each problem link requires an id or url sample key")
+    return platform, item_id.strip(), url.strip()
+
+
 def history(index):
     with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
-        runs = [dict(row) for row in db.execute(
-            "SELECT id, as_of, directory, report FROM runs ORDER BY as_of DESC, id"
-        )]
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "run_variants" in tables:
+            runs = [dict(row) for row in db.execute(
+                "SELECT r.id, r.as_of, r.directory, r.report, v.variant, v.experiment "
+                "FROM runs r LEFT JOIN run_variants v ON v.run_id = r.id "
+                "ORDER BY r.as_of DESC, r.id"
+            )]
+        else:
+            runs = [dict(row) for row in db.execute(
+                "SELECT id, as_of, directory, report FROM runs ORDER BY as_of DESC, id"
+            )]
         directions = [
             dict(json.loads(row["details"]), first_run=row["first_run"], last_run=row["last_run"])
             for row in db.execute(
                 "SELECT details, first_run, last_run FROM directions ORDER BY id"
             )
         ]
-    return {"runs": runs, "directions": directions}
+        extra = {}
+        for label, table in (("problem_links", "problem_links"), ("problem_relations", "problem_relations"),
+                             ("forms", "forms")):
+            if table in tables:
+                extra[label] = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    return {"runs": runs, "directions": directions, **extra}
 
 
 def lookup(index, samples):
@@ -155,6 +210,11 @@ def record(index, manifest_path, samples_only=False):
         raise ValueError("delivered directions require an archived report")
     if len({field(direction, "id") for direction in directions}) != len(directions):
         raise ValueError("a run can only list each direction ID once")
+    variant = optional_text(data, "variant")
+    experiment = optional_text(data, "experiment")
+    problem_links = rows(data.get("problem_links", []), "problem_links")
+    problem_relations = rows(data.get("problem_relations", []), "problem_relations")
+    forms = rows(data.get("forms", []), "forms")
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
     index.parent.mkdir(parents=True, exist_ok=True)
@@ -170,9 +230,46 @@ def record(index, manifest_path, samples_only=False):
         db.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?)",
                    (run_id, timestamp, str(directory), report, digest))
         db.executemany("INSERT OR IGNORE INTO samples VALUES (?, ?, ?, ?, ?)", sample_rows)
+        if variant is not None or experiment is not None:
+            db.execute("INSERT INTO run_variants VALUES (?, ?, ?)", (run_id, variant, experiment))
+        link_count = 0
+        for link in problem_links:
+            problem_id = field(link, "problem_id")
+            platform, item_id, url = link_key(link)
+            role = optional_text(link, "role")
+            relation = optional_text(link, "relation")
+            if role is not None and role not in LINK_ROLES:
+                raise ValueError(f"problem link role must be one of {sorted(LINK_ROLES)}")
+            found = db.execute(
+                "SELECT 1 FROM samples WHERE platform = ? AND "
+                "(item_id = ? OR item_id = ? OR url = ? OR url = ?) LIMIT 1",
+                (platform, item_id, url, item_id, url),
+            ).fetchone()
+            if not found:
+                raise ValueError(f"problem link references an unknown sample: {platform}/{item_id or url}")
+            db.execute("INSERT INTO problem_links VALUES (?, ?, ?, ?, ?, ?)",
+                       (run_id, problem_id, platform, item_id or url, role, relation))
+            link_count += 1
+        relation_count = 0
+        for relation in problem_relations:
+            kind = field(relation, "kind")
+            if kind not in RELATION_KINDS:
+                raise ValueError("problem relation kind must be merge or split")
+            source = field(relation, "from")
+            target = field(relation, "to")
+            reason = optional_text(relation, "reason")
+            db.execute("INSERT INTO problem_relations VALUES (?, ?, ?, ?, ?)",
+                       (run_id, kind, source, target, reason))
+            relation_count += 1
+        for form in forms:
+            form_id = field(form, "id")
+            problem_id = field(form, "problem_id")
+            db.execute("INSERT INTO forms VALUES (?, ?, ?, ?)",
+                       (run_id, form_id, problem_id, json.dumps(form, ensure_ascii=False)))
         for direction in directions:
             record_direction(db, direction, run_id)
-    return {"run_id": run_id, "status": "indexed", "directions": len(directions)}
+    return {"run_id": run_id, "status": "indexed", "directions": len(directions),
+            "problem_links": link_count, "problem_relations": relation_count, "forms": len(forms)}
 
 
 def record_direction(db, direction, run_id):

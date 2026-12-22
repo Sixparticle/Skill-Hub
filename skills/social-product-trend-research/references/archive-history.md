@@ -2,6 +2,42 @@
 
 同一用户在同一台电脑上运行时，默认用家目录下的 `~/.social-product-trend-research/`。可在运行环境中把 `SOCIAL_PRODUCT_TREND_ARCHIVE` 设为长期使用的绝对路径。归档根目录独立于当前工作目录和 Skill 安装路径。索引 `index.sqlite3` 记录各期报告位置、样本标识与文件位置、已交付方向及首次和最近交付记录。原始响应和报告保留在各期目录，归档数据留在本地。脚本只需 Python 3.10 或更新版本的标准库。
 
+## 三类 ID 与试验清单
+
+内容、问题、形态三类 ID 分别维护，不把同一个 ID 复用到不同层：
+
+- **内容 ID**：`samples` 表中的 `platform` + 内容 `id`（或规范链接 `url`）。同一素材的转载、跨平台同素材在核对后再归并，原始多条仍保留。
+- **问题 ID**：按场景、任务和障碍归并，同一问题的不同措辞、产品形态、品牌不另设问题 ID；不同障碍或不同完成条件另设。
+- **形态 ID**：挂在问题之下，整件、替换件、配件、套装以及作用环节或约束不同的做法分别建记录。
+
+旧版 `samples` 表没有 `variant` 列，试验版本先用清单顶层 `variant`、`experiment` 字段或独立的 `trial-manifest.json` 管理，不要把试验候选直接混入已交付 `directions`。清单可附带以下可选字段，`archive_history.py record` 会写入独立表，旧清单不写这些字段仍可正常登记：
+
+| 字段 | 写什么 |
+|---|---|
+| `variant`、`experiment` | 本轮采用的试验版本（如 `new-mix-3w`）与试验批（如 `wide-trial-20261218`） |
+| `forms` | 形态记录数组，每项至少含 `id`、`problem_id`，可带 `name`、`role`、`status`、`notes` 等 |
+| `problem_links` | 证据与问题的多对多关联，含 `problem_id`、`platform`、`id` 或 `url`，可带 `role`、`relation`。值域同评论判断：`firsthand`/`purchase_concern`/`workaround`/`counterevidence`/`other`/`none`；`relation` 可取 `supports`/`contradicts`/`context` 等 |
+| `problem_relations` | 合并或拆分前后对应关系：`{"kind":"merge","from":"旧问题ID","to":"新问题ID","reason":"..."}`；拆分时每个 `to` 写一条，保留旧 ID 和旧证据 |
+
+```json
+{
+  "run_id": "20261218T075934Z-example",
+  "variant": "new-mix-3w",
+  "experiment": "wide-trial-20261218",
+  "problem_links": [
+    {"problem_id": "dementia-night-wandering-alert", "platform": "Reddit", "id": "1ynmu5p", "role": "firsthand", "relation": "supports"}
+  ],
+  "problem_relations": [
+    {"kind": "split", "from": "car-key-rattle", "to": "car-key-slot-gap", "reason": "任务与障碍由中控滑动变为座椅缝隙够不到"}
+  ],
+  "forms": [
+    {"id": "dementia-night-alert-pad", "problem_id": "dementia-night-wandering-alert", "name": "离床感应垫+照护者分机", "status": "待补证"}
+  ]
+}
+```
+
+清单引用的问题 ID 和样本键必须可回查；`problem_links` 的样本需已在本轮清单或本地归档中。被删除或无权访问的内容按平台规则同步清理关联引用。
+
 ## 开始采样
 
 - 实时采样或周报在规划前执行 `python <Skill目录>/scripts/archive_history.py start`，从返回的 `directory` 保存当期采集清单、原始响应、样本表和报告。保留 `run_id`，同时读返回的历期运行和已交付方向。需要重开对话或重试采集时，继续使用已知的运行 ID 和目录。只读查询用 `history`。预算估算和离线回测沿用对应流程。
