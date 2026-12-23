@@ -45,6 +45,14 @@ def write_jsonl(path, rows):
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def read_catalog_rows(path):
+    """Read a previous catalog in either the generated CSV form or JSONL."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    if str(path).lower().endswith(".csv"):
+        return list(csv.DictReader(text.splitlines()))
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
 def write_csv(path, header, rows):
     with Path(path).open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
@@ -178,8 +186,9 @@ def main():
         problems = review.get("problems") or []
         previous = {}
         if args.previous_catalog and args.previous_catalog.exists():
-            for row in read_jsonl(args.previous_catalog):
-                previous[(row["problem_id"], row.get("form_id"))] = row
+            for row in read_catalog_rows(args.previous_catalog):
+                key = (row.get("problem_id"), row.get("form_id") or None)
+                previous[key] = row
 
         known_history = set()
         if args.history_problems and args.history_problems.exists():
@@ -290,6 +299,8 @@ def main():
                                             reason=form.get("reason"), evidence=form.get("evidence"),
                                             next_check=form.get("next_check")))
                 old_need = previous.get((problem.get("problem_id"), None))
+                if old_need is None:
+                    old_need = previous.get((problem.get("problem_id"), ""))
                 if old_need and old_need.get("need_status") != need_row["need_status"]:
                     changes.append(dict(run_id=review.get("run_id"), problem_id=problem.get("problem_id"),
                                         form_id=None, old_status=old_need.get("need_status"),
