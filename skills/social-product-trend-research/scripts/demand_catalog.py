@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Turn a frozen review ledger into the real demand library and the product opportunity library.
+
+One decision record per period produces two views: needs are counted per problem
+(scenario, task and obstacle merged), opportunities are counted per product form.
+Only forms marked 优先研究 may enter formal recommendation review. Every row keeps
+its evidence, its votes and the reason for its status.
+
+The catalog is also the cross period ledger: registering a run refuses to overwrite a
+different catalog under the same run id, and every status change is appended to the
+change history so the state before a re-judgement stays reachable.
+"""
+import argparse
+import csv
+import hashlib
+import json
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+CODE_VERSION = "demand_catalog/1.0"
+NEED_STATUS = ("confirmed", "pending", "rejected")
+OPPORTUNITY = ("优先研究", "待验证", "暂不推进")
+MARKET_ONLY_PATTERNS = (
+    "已有方案", "已有商品", "成熟", "品类成熟", "供给充足", "无开发缺口", "市场饱和",
+    "已有成熟", "竞品多", "都有人卖", "不需要新品", "已被满足",
+)
+
+
+def read_jsonl(path):
+    rows = []
+    with Path(path).open(encoding="utf-8-sig") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def write_jsonl(path, rows):
+    with Path(path).open("w", encoding="utf-8", newline="\n") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def write_csv(path, header, rows):
+    with Path(path).open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        for row in rows:
+            values = [row.get(column, "") for column in header] if isinstance(row, dict) else list(row)
+            writer.writerow(["'" + str(v) if isinstance(v, str) and v[:1] in ("=", "-", "+", "@") else v
+                             for v in values])
+
+
+def key_of(text):
+    text = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return re.sub(r"[^0-9a-z一-鿿]+", "", text)
+
+
+def semantic_key(problem):
+    return (key_of(problem.get("scenario")), key_of(problem.get("task")), key_of(problem.get("obstacle")))
+
+
+def build_lookup(snapshot):
+    """Map a material to every text version that was actually seen for it."""
+    lookup = defaultdict(list)
+    for name in ("ready.jsonl", "comments.jsonl"):
+        path = Path(snapshot) / name
+        if not path.exists():
+            continue
+        for row in read_jsonl(path):
+            key = (row["platform"], str(row["id"]))
+            lookup[key].append(row.get("text") or "")
+            lookup[key].extend(row.get("also_seen_texts") or [])
+    return lookup
+
+
+def quote_present(quote, texts):
+    if not quote:
+        return False
+    needle = key_of(quote)
+    if not needle:
+        return False
+    return any(needle in key_of(text) for text in texts)
+
+
+def check_votes(problem):
+    """Return (final decision, gaps, votes, adjudicator).
+
+    A problem only counts as reviewed with two independent votes and, when the two
+    disagree, an adjudication by a third independent reviewer.
+    """
+    reasons = []
+    votes = [v for v in (problem.get("votes") or []) if v.get("reviewer")]
+    reviewers = [v["reviewer"] for v in votes]
+    if len(votes) < 2:
+        reasons.append("fewer_than_two_votes")
+    if len(set(reviewers)) != len(reviewers):
+        reasons.append("duplicate_reviewer_id")
+    decisions = [v.get("decision") for v in votes]
+    adjudicator = problem.get("adjudicator") or {}
+    adjudicator_id = adjudicator.get("reviewer")
+    if len(decisions) == 2 and decisions[0] != decisions[1]:
+        if not adjudicator_id:
+            reasons.append("disagreement_without_adjudication")
+        elif adjudicator_id in reviewers:
+            reasons.append("adjudicator_not_independent")
+    if len(decisions) == 2 and decisions[0] == decisions[1]:
+        final = decisions[0]
+    else:
+        final = adjudicator.get("decision")
+    if final is None:
+        reasons.append("no_final_decision")
+    declared = problem.get("final_decision")
+    if declared and final and declared != final:
+        reasons.append("final_decision_mismatch")
+    return final, sorted(set(reasons)), votes, adjudicator
+
+
+def market_only_exclusion(problem, final):
+    """An exclusion that rests on supply or market maturity alone cannot close a demand."""
+    if final != "excluded":
+        return False
+    reason = " ".join(str(v) for v in (problem.get("exclusion_reason"), problem.get("reason"),
+                                       (problem.get("adjudicator") or {}).get("reason")))
+    return any(pattern in reason for pattern in MARKET_ONLY_PATTERNS)
+
+
+def register_catalog(registry, run_id, fingerprint, payload):
+    """Refuse to overwrite a different catalog under the same run id."""
+    registry = Path(registry)
+    path = registry / "runs" / f"{run_id}.json"
+    if path.exists():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if existing.get("fingerprint") == fingerprint:
+            return dict(status="unchanged", run_id=run_id, path=str(path))
+        raise ValueError("run already registered with different content; refusing to overwrite")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(run_id=run_id, fingerprint=fingerprint, payload=payload),
+                               ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return dict(status="registered", run_id=run_id, path=str(path))
+
+
+def fingerprint_of(needs, opportunities):
+    blob = json.dumps(dict(needs=needs, opportunities=opportunities), ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--review", type=Path, required=True)
+    parser.add_argument("--snapshot-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--reads", type=Path, help="read log for this variant")
+    parser.add_argument("--previous-catalog", type=Path, help="previous period catalog for change tracking")
+    parser.add_argument("--history-problems", type=Path, help="known historical problem ids")
+    parser.add_argument("--registry", type=Path, help="cross period catalog registry")
+    parser.add_argument("--run-id")
+    args = parser.parse_args()
+    try:
+        review = json.loads(args.review.read_text(encoding="utf-8-sig"))
+        manifest = json.loads((Path(args.snapshot_dir) / "manifest.json").read_text(encoding="utf-8-sig"))
+        window = (datetime.fromisoformat(manifest["window"]["start"]),
+                  datetime.fromisoformat(manifest["window"]["end"]))
+        lookup = build_lookup(args.snapshot_dir)
+        dates = {}
+        for name in ("ready.jsonl", "comments.jsonl"):
+            path = Path(args.snapshot_dir) / name
+            if not path.exists():
+                continue
+            for row in read_jsonl(path):
+                dates[(row["platform"], str(row["id"]))] = row.get("published_at")
+        reads = read_jsonl(args.reads) if args.reads and args.reads.exists() else []
+        read_ids = {f"{r['platform']}:{r['id']}" for r in reads}
+        problems = review.get("problems") or []
+        previous = {}
+        if args.previous_catalog and args.previous_catalog.exists():
+            for row in read_jsonl(args.previous_catalog):
+                previous[(row["problem_id"], row.get("form_id"))] = row
+
+        known_history = set()
+        if args.history_problems and args.history_problems.exists():
+            known_history = {l.strip() for l in args.history_problems.read_text(encoding="utf-8-sig").splitlines()
+                             if l.strip()}
+
+        needs = []
+        opportunities = []
+        changes = []
+        missing = []
+        seen_problem_keys = {}
+        for problem in problems:
+            final, reasons, votes, adjudicator = check_votes(problem)
+            evidence = problem.get("evidence") or []
+            quoted = 0
+            for item in evidence:
+                key = (item.get("platform"), str(item.get("id")))
+                texts = lookup.get(key)
+                if texts is None:
+                    missing.append(dict(kind="evidence_not_in_snapshot", problem_id=problem.get("problem_id"),
+                                        platform=item.get("platform"), id=item.get("id")))
+                    continue
+                if not (item.get("quote") or "").strip():
+                    continue
+                if quote_present(item.get("quote"), texts):
+                    quoted += 1
+                else:
+                    missing.append(dict(kind="quote_not_found", problem_id=problem.get("problem_id"),
+                                        platform=item.get("platform"), id=item.get("id"),
+                                        quote=item.get("quote")))
+                stamp = dates.get(key)
+                if stamp:
+                    try:
+                        when = datetime.fromisoformat(stamp)
+                    except ValueError:
+                        when = None
+                    if when is not None and not (window[0] <= when <= window[1]):
+                        missing.append(dict(kind="evidence_out_of_window",
+                                            problem_id=problem.get("problem_id"),
+                                            platform=item.get("platform"), id=item.get("id")))
+                if read_ids:
+                    material = f"{item.get('platform')}:{item.get('id')}"
+                    if material not in read_ids:
+                        missing.append(dict(kind="evidence_not_read_in_this_variant",
+                                            problem_id=problem.get("problem_id"), material=material))
+            sem = semantic_key(problem)
+            if sem in seen_problem_keys:
+                seen_problem_keys[sem].setdefault("merged_ids", []).append(problem.get("problem_id"))
+                for row in needs:
+                    if row["problem_id"] == seen_problem_keys[sem]["problem_id"]:
+                        row["merged_ids"] = "|".join(seen_problem_keys[sem]["merged_ids"])
+                continue
+            seen_problem_keys[sem] = dict(problem_id=problem.get("problem_id"), merged_ids=[problem.get("problem_id")])
+            rejudge = market_only_exclusion(problem, final)
+            if reasons:
+                missing.append(dict(kind="review_incomplete", problem_id=problem.get("problem_id"),
+                                    reasons=";".join(reasons)))
+            if rejudge:
+                missing.append(dict(kind="market_only_exclusion", problem_id=problem.get("problem_id"),
+                                    reason="exclusion rests on supply or market maturity alone"))
+            forms = problem.get("forms") or []
+            verified = final == "eligible" and not reasons and not rejudge
+            history = problem.get("history") or {}
+            relation = history.get("relation") or problem.get("origin") or "unknown"
+            need_row = dict(
+                problem_id=problem.get("problem_id"), scenario=problem.get("scenario"),
+                task=problem.get("task"), obstacle=problem.get("obstacle"),
+                need_status=problem.get("need_status") or ("confirmed" if verified else
+                                                           "pending" if final == "pending" else "rejected"),
+                decision=final, intervention=problem.get("intervention"), test=problem.get("test"),
+                verified=verified, review_complete=not reasons, needs_rejudgement=rejudge,
+                evidence_count=len(evidence), quoted_evidence=quoted,
+                platforms="|".join(sorted({e.get("platform") for e in evidence if e.get("platform")})),
+                origin=problem.get("origin"), history_relation=relation,
+                prior_problem_id=history.get("prior_problem_id"),
+                comment_only=bool(problem.get("comment_only")),
+                forms=len(forms), votes=len(votes),
+                adjudicator=(adjudicator or {}).get("reviewer"),
+                merged_ids="|".join(seen_problem_keys[sem]["merged_ids"]),
+                in_report=bool(problem.get("in_report")))
+            needs.append(need_row)
+            for form in forms:
+                status = form.get("opportunity_status") or form.get("status")
+                if status not in OPPORTUNITY:
+                    missing.append(dict(kind="unknown_opportunity_status",
+                                        problem_id=problem.get("problem_id"), form_id=form.get("id"),
+                                        status=status))
+                    status = "待验证"
+                opportunities.append(dict(
+                    form_id=form.get("id"), problem_id=problem.get("problem_id"),
+                    form=form.get("form") or form.get("description"),
+                    opportunity_status=status, market_due=bool(form.get("market_due")),
+                    market_status=form.get("market_status"), representative_asin=form.get("representative_asin"),
+                    purchaseable=form.get("purchaseable"), sales_basis=form.get("sales_basis"),
+                    reason=form.get("reason"), next_check=form.get("next_check"),
+                    evidence="|".join(str(x.get("id")) if isinstance(x, dict) else str(x)
+                                       for x in (form.get("evidence") or [])),
+                    verified=verified, in_report=bool(problem.get("in_report")) and status == "优先研究"))
+            if previous:
+                for form in forms:
+                    key = (problem.get("problem_id"), form.get("id"))
+                    old = previous.get(key)
+                    new_status = form.get("opportunity_status") or form.get("status")
+                    if old and old.get("opportunity_status") != new_status:
+                        changes.append(dict(run_id=review.get("run_id"), problem_id=problem.get("problem_id"),
+                                            form_id=form.get("id"), old_status=old.get("opportunity_status"),
+                                            new_status=new_status, change_date=(review.get("as_of") or ""),
+                                            reason=form.get("reason"), evidence=form.get("evidence"),
+                                            next_check=form.get("next_check")))
+                old_need = previous.get((problem.get("problem_id"), None))
+                if old_need and old_need.get("need_status") != need_row["need_status"]:
+                    changes.append(dict(run_id=review.get("run_id"), problem_id=problem.get("problem_id"),
+                                        form_id=None, old_status=old_need.get("need_status"),
+                                        new_status=need_row["need_status"],
+                                        change_date=(review.get("as_of") or ""),
+                                        reason="need status changed", evidence=None, next_check=None))
+        covered_history = {n["problem_id"] for n in needs}
+        for pid in sorted(known_history):
+            if pid not in covered_history:
+                missing.append(dict(kind="historical_problem_not_reviewed", problem_id=pid, reasons="missing"))
+
+        out = args.output_dir
+        out.mkdir(parents=True, exist_ok=True)
+        write_csv(out / "needs.csv",
+                  ["problem_id", "scenario", "task", "obstacle", "need_status", "decision", "verified",
+                   "review_complete", "needs_rejudgement", "intervention", "test", "evidence_count",
+                   "quoted_evidence", "platforms", "origin", "history_relation", "prior_problem_id",
+                   "comment_only", "forms", "votes", "adjudicator", "merged_ids", "in_report"], needs)
+        write_csv(out / "opportunities.csv",
+                  ["form_id", "problem_id", "form", "opportunity_status", "market_due", "market_status",
+                   "representative_asin", "purchaseable", "sales_basis", "reason", "next_check",
+                   "evidence", "verified", "in_report"], opportunities)
+        write_jsonl(out / "changes.jsonl", changes)
+        write_csv(out / "missing-evidence.csv", ["kind", "problem_id", "platform", "id", "material",
+                                                 "quote", "reasons"], [
+            [m.get("kind"), m.get("problem_id"), m.get("platform"), m.get("id"), m.get("material"),
+             m.get("quote"), m.get("reasons")] for m in missing])
+        summary = dict(
+            code_version=CODE_VERSION, experiment=review.get("experiment"), variant=review.get("variant"),
+            run_id=review.get("run_id"), rule_version=review.get("rule_version"),
+            review_protocol=review.get("review_protocol"),
+            needs_total=len(needs),
+            needs_verified=sum(1 for n in needs if n["verified"]),
+            needs_pending=sum(1 for n in needs if n["need_status"] == "pending"),
+            needs_rejected=sum(1 for n in needs if n["need_status"] == "rejected"),
+            needs_needing_rejudgement=sum(1 for n in needs if n["needs_rejudgement"]),
+            merged_problem_ids=sum(1 for n in needs if n["merged_ids"] and "|" in n["merged_ids"]),
+            opportunities_total=len(opportunities),
+            opportunities_by_status=dict(Counter(o["opportunity_status"] for o in opportunities)),
+            problems_by_status=dict(Counter(
+                status for status in OPPORTUNITY
+                for pid in {o["problem_id"] for o in opportunities if o["opportunity_status"] == status}
+                for _ in (pid,))),
+            verified_opportunities=sum(1 for o in opportunities if o["verified"]),
+            in_report_opportunities=sum(1 for o in opportunities if o["in_report"]),
+            market_due=sum(1 for o in opportunities if o["market_due"]),
+            market_checked=sum(1 for o in opportunities if o["market_status"]),
+            missing_records=len(missing),
+            missing_by_kind=dict(Counter(m["kind"] for m in missing)),
+            changes=len(changes), posts_read=len(reads))
+        registration = None
+        if args.registry and args.run_id:
+            registration = register_catalog(args.registry, args.run_id,
+                                           fingerprint_of(needs, opportunities),
+                                           dict(needs=needs, opportunities=opportunities,
+                                                summary=summary))
+            summary["registration"] = registration
+        (out / "catalog-summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                                                  encoding="utf-8")
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()
