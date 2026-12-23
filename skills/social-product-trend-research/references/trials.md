@@ -84,3 +84,23 @@ python -B -m unittest discover -s tests
 ```
 
 两组使用不同运行 ID，共用实验名、截止、阅读方案、样本范围、规则版本、评审方式、历史和预算上限。先固定相同累计支出位置的证据与账单，跨组同义合并只同步 ID。费用未结或不等时不得按比例折算。比较器给出共有、各自独有和净增，条件不足返回 `net=null` 及原因。一次净增只描述本次试验。稳定性、盲审精度和召回按[同预算对照](collection.md#预算与同预算对照)另用独立来源和时间留出验证。
+
+## 离线重筛：四个入口
+
+离线重筛按输入、阅读、判定、比较四步走，每步只读上一步封存的输入。
+
+```sh
+python scripts/prepare_rescreen.py --run-dir run-dir --output-dir exp --history frozen.json
+python scripts/reading_plan.py --snapshot-dir exp/snapshot --variant a --output-dir exp/arm-a
+python scripts/reading_plan.py --snapshot-dir exp/snapshot --variant b --output-dir exp/arm-b
+python scripts/demand_catalog.py --review exp/arm-a/review.json --snapshot-dir exp/snapshot \
+    --output-dir exp/arm-a/catalog --reads exp/arm-a/reads.jsonl
+python scripts/compare_rescreens.py --arm-a exp/arm-a --arm-b exp/arm-b --output-dir exp/comparison
+```
+
+- `prepare_rescreen.py` 冻结输入：每条材料回查原始版本，按最早可核请求归属，复用 `expansion_scorecard.py` 的合格检查与 `trial_history.py` 的历史校验，产出 `manifest.json`、`requests.jsonl`、`samples.jsonl`、`ready.jsonl`、`comments.jsonl`、`unmatched.jsonl` 和费用对账。缺调用 ID 或费用显式标为未知。
+- `reading_plan.py` 只排阅读：A 组沿用归档评分顺序；B 组用同一评分函数按 70% 原分、20% 平台与日期轮转、10% 低分探索分配，评论预留 10%。`--stage two` 按批次轮转剩余材料。两组共用种子、预算单位与排除清单。
+- `demand_catalog.py` 出两库：真实需求库按问题去重，产品机会库按形态分「优先研究／待验证／暂不推进」，只有优先研究可进入正式推荐复核。`--registry` 登记跨期台账，同一运行登记两次不新增，不同内容拒绝覆盖。
+- `compare_rescreens.py` 出对照：共用窗口、历史指纹、种子、预算与评审协议才可比；只按问题编号对齐，不共享另一组的证据。缺票、证据越界或投入不等时正式差值留空。
+
+真实语料、原票和两库只留本机，仓库只放脚本、相对路径文档与合成测试。
