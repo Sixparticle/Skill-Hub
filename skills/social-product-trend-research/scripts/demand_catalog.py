@@ -20,7 +20,9 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-CODE_VERSION = "demand_catalog/1.0"
+from report_quality import audit as quality_audit, main_line_text
+
+CODE_VERSION = "demand_catalog/1.1"
 NEED_STATUS = ("confirmed", "pending", "rejected")
 OPPORTUNITY = ("优先研究", "待验证", "暂不推进")
 MARKET_ONLY_PATTERNS = (
@@ -184,6 +186,8 @@ def main():
         reads = read_jsonl(args.reads) if args.reads and args.reads.exists() else []
         read_ids = {f"{r['platform']}:{r['id']}" for r in reads}
         problems = review.get("problems") or []
+        quality = quality_audit(review, args.snapshot_dir)
+        quality_by_pid = {row["problem_id"]: row for row in quality["problems"]}
         previous = {}
         if args.previous_catalog and args.previous_catalog.exists():
             for row in read_catalog_rows(args.previous_catalog):
@@ -269,7 +273,31 @@ def main():
                 adjudicator=(adjudicator or {}).get("reviewer"),
                 merged_ids="|".join(seen_problem_keys[sem]["merged_ids"]),
                 in_report=bool(problem.get("in_report")))
+            qrow = quality_by_pid.get(problem.get("problem_id")) or {}
+            qfields = qrow.get("main_row_fields") or {}
+            qsem = qrow.get("semantic_counts") or {}
+            qseason = qrow.get("seasonality") or {}
+            need_row.update(dict(
+                usage_scene=qfields.get("usage_scene") or problem.get("usage_scene"),
+                target_object=qfields.get("target_object") or problem.get("target_object"),
+                main_line=qrow.get("main_line") or main_line_text(problem),
+                prototype_status=qfields.get("prototype_status") or problem.get("prototype_status"),
+                feedback_request=qfields.get("feedback_request") or problem.get("feedback_request"),
+                market_supply=qfields.get("market_supply") or problem.get("market_supply"),
+                market_evidence=qfields.get("market_evidence") or problem.get("market_evidence"),
+                exclusion_reason=qfields.get("exclusion_reason") or problem.get("exclusion_reason"),
+                unverified=qfields.get("unverified") or problem.get("unverified"),
+                semantic_checked=qsem.get("checked", 0),
+                semantic_mismatch=qsem.get("mismatch", 0),
+                semantic_corrected=qsem.get("corrected", 0),
+                semantic_pending=qsem.get("pending", 0),
+                seasonal_exclusion=bool(qseason.get("excluded")),
+                seasonal_basis=qseason.get("basis"),
+                whole_pack_excluded=bool(qrow.get("whole_pack_excluded")),
+                attachment_held=bool(qrow.get("attachment_held")),
+            ))
             needs.append(need_row)
+            qforms = {f.get("form_id"): f for f in (qrow.get("forms") or [])}
             for form in forms:
                 status = form.get("opportunity_status") or form.get("status")
                 if status not in OPPORTUNITY:
@@ -287,6 +315,18 @@ def main():
                     evidence="|".join(str(x.get("id")) if isinstance(x, dict) else str(x)
                                        for x in (form.get("evidence") or [])),
                     verified=verified, in_report=bool(problem.get("in_report")) and status == "优先研究"))
+                qform = qforms.get(form.get("id")) or {}
+                opportunity_row = opportunities[-1]
+                opportunity_row.update(dict(
+                    form_type=form.get("form_type") or qform.get("classification"),
+                    solution_scope=form.get("solution_scope"),
+                    solves_obstacle=form.get("solves_obstacle"),
+                    fit_evidence=form.get("fit_evidence"),
+                    compatibility_limits=form.get("compatibility_limits"),
+                    exclusion_reason=qform.get("exclusion_reason") or form.get("exclusion_reason"),
+                    seasonal_exclusion=bool(qseason.get("excluded")),
+                    whole_pack_exclusion=bool(qform.get("excluded")),
+                ))
             if previous:
                 for form in forms:
                     key = (problem.get("problem_id"), form.get("id"))
@@ -318,16 +358,26 @@ def main():
                   ["problem_id", "scenario", "task", "obstacle", "need_status", "decision", "verified",
                    "review_complete", "needs_rejudgement", "intervention", "test", "evidence_count",
                    "quoted_evidence", "platforms", "origin", "history_relation", "prior_problem_id",
-                   "comment_only", "forms", "votes", "adjudicator", "merged_ids", "in_report"], needs)
+                   "comment_only", "forms", "votes", "adjudicator", "merged_ids", "in_report",
+                   "usage_scene", "target_object", "main_line", "prototype_status", "feedback_request",
+                   "market_supply", "market_evidence", "exclusion_reason", "unverified",
+                   "semantic_checked", "semantic_mismatch", "semantic_corrected", "semantic_pending",
+                   "seasonal_exclusion", "seasonal_basis", "whole_pack_excluded", "attachment_held"], needs)
         write_csv(out / "opportunities.csv",
                   ["form_id", "problem_id", "form", "opportunity_status", "market_due", "market_status",
                    "representative_asin", "purchaseable", "sales_basis", "reason", "next_check",
-                   "evidence", "verified", "in_report"], opportunities)
+                   "evidence", "verified", "in_report", "form_type", "solution_scope",
+                   "solves_obstacle", "fit_evidence", "compatibility_limits", "exclusion_reason",
+                   "seasonal_exclusion", "whole_pack_exclusion"], opportunities)
         write_jsonl(out / "changes.jsonl", changes)
         write_csv(out / "missing-evidence.csv", ["kind", "problem_id", "platform", "id", "material",
                                                  "quote", "reasons"], [
             [m.get("kind"), m.get("problem_id"), m.get("platform"), m.get("id"), m.get("material"),
              m.get("quote"), m.get("reasons")] for m in missing])
+        write_csv(out / "quality-issues.csv", ["kind", "problem_id", "field", "evidence_id", "detail"],
+                  [dict(kind=i["kind"], problem_id=i["problem_id"], field=i.get("field"),
+                        evidence_id=i.get("evidence_id"), detail=i["detail"])
+                   for i in quality["issues"]])
         summary = dict(
             code_version=CODE_VERSION, experiment=review.get("experiment"), variant=review.get("variant"),
             run_id=review.get("run_id"), rule_version=review.get("rule_version"),
@@ -350,6 +400,17 @@ def main():
             market_checked=sum(1 for o in opportunities if o["market_status"]),
             missing_records=len(missing),
             missing_by_kind=dict(Counter(m["kind"] for m in missing)),
+            quality_issues=quality["summary"]["issues"],
+            quality_blocking_issues=quality["summary"]["blocking_issues"],
+            quality_by_kind=quality["summary"]["by_kind"],
+            quality_main_rows_readable=quality["summary"]["main_rows_readable"],
+            quality_semantic=dict(checked=quality["summary"]["semantic_checked"],
+                                  mismatch_or_corrected=quality["summary"]["semantic_mismatch_or_corrected"],
+                                  corrected=quality["summary"]["semantic_corrected"],
+                                  pending=quality["summary"]["semantic_pending"]),
+            quality_whole_pack_excluded_forms=quality["summary"]["whole_pack_excluded_forms"],
+            quality_attachment_held_forms=quality["summary"]["attachment_held_forms"],
+            quality_seasonal_excluded_problems=quality["summary"]["seasonal_excluded_problems"],
             changes=len(changes), posts_read=len(reads))
         registration = None
         if args.registry and args.run_id:

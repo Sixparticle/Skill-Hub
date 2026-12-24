@@ -15,6 +15,15 @@
 
 **需求真实不等于市场有缺口。** 已有成熟商品、已有 DIY 方案或查不到销量，都不能单独把需求改判为不成立，也不能单独认定存在开发缺口。缺商品参数、未搜到精准商品、查不到销量，一律记为「未核」，不得当作缺口成立或缺口消失的证据。
 
+**需求真实也不等于产品方向在开发与季节范围内。** 完整背包或大概率只能靠整包解决的问题、核心需求与主要用途明显依赖特定季节的方向，按[评审阶段产品方向排除](screening-rules.md#评审阶段产品方向排除)在形态或方向层排除；原帖支持的真实需求仍保留在需求库。
+
+### 引文、语义与主表单行
+
+- 引文定位与中文语义核验分开：引文必须能在冻结原文连续找到，中文归纳还必须写清谁要做什么、对象是什么、有什么限制。引文命中不等于语义正确。
+- 保留原句、样本 ID、来源和改写理由；把原帖已表达的需求与分析者提出的形态假设分开，假设单列在形态字段，不写进需求归纳。评审对意图有分歧或证据不足时标为语义待核。
+- 主表可见的同一行要交代使用场景与对象、要完成的任务和具体障碍。CSV 用 `usage_scene`、`target_object`、`task`、`obstacle`、`main_line` 等独立字段，HTML 可合为一格分行显示；原型状态、征求反馈、市场供给和排除理由各归对应字段，原帖未交代的标为待核。无回执时不得写「市场无同类成品」。
+- `scripts/report_quality.py` 检查意图误读、主表可读性、背包整包排除与季节性排除并输出 `quality-issues.csv`；`scripts/demand_catalog.py` 在导出时同步带上这些字段和汇总计数，详见[报告质量五项校验](report-quality.md)。
+
 ## 二、提名
 
 阅读者逐条读完原文后提名候选。提名时只写原帖或评论里能定位的句子。
@@ -53,9 +62,16 @@
   "final_decision": "eligible",
   "intervention": "可拆挡布片",
   "test": "同负重下比较夹布次数",
-  "evidence": [{"platform": "Reddit", "id": "post1", "quote": "zipper catches the lining"}],
-  "forms": [{"id": "f1", "form": "背包内衬挡片", "opportunity_status": "待验证",
-             "market_due": true, "market_status": "not_checked",
+  "usage_scene": "通勤背背包", "target_object": "背包拉链与内衬",
+  "prototype_status": null, "feedback_request": null, "market_supply": "未核", "market_evidence": null,
+  "exclusion_reason": null, "unverified": "内衬材质与拉链型号待核",
+  "evidence": [{"platform": "Reddit", "id": "post1", "quote": "zipper catches the lining",
+                "summary": "拉上通勤背包拉链时夹住内衬", "source_url": "...", "sample_id": "post1",
+                "semantic": {"status": "checked", "intent": "拉链夹布", "rewrite_reason": null}}],
+  "forms": [{"id": "f1", "form": "背包内衬挡片", "form_type": "non_whole_part",
+             "opportunity_status": "待验证", "market_due": true, "market_status": "not_checked",
+             "solves_obstacle": "拉链夹住内衬", "fit_evidence": "夹装于拉链内侧，不改整包结构",
+             "compatibility_limits": "不同拉链齿距适配待核",
              "reason": "兼容范围未核实", "next_check": "核对不同背带连接位置"}],
   "history": {"relation": "history_first_seen", "prior_problem_id": null},
   "votes": [{"reviewer": "r1", "decision": "eligible", "reason": "..."},
@@ -68,11 +84,14 @@
 - `need_status` 与 `final_decision` 分开：前者记需求是否真实，后者记小件能否介入。
 - `opportunity_status` 只在形态上生效，取值为「优先研究」「待验证」「暂不推进」。只有「优先研究」可进入正式推荐复核。
 - `review_gaps` 非空表示该候选未通过完整复核，不计入已核小计。
+- 新增字段用于质量校验与导出：需求层的 `usage_scene`、`target_object`、`prototype_status`、`feedback_request`、`market_supply`、`market_evidence`、`exclusion_reason`、`unverified`、`seasonality`，证据层的 `summary`、`semantic`、`source_url`、`sample_id`，形态层的 `form_type`、`solution_scope`、`solves_obstacle`、`fit_evidence`、`compatibility_limits`。
 
 ## 六、禁止事项
 
 - 用排序分数、热度等级或商品销量代替需求判断。
-- 仅凭「这类商品已经很成熟」排除需求。
+- 仅凭「这类商品已经很成熟」排除需求，或用引文命中冒充中文语义准确。
+- 把分析者形态假设写进原帖需求归纳，或在原帖未给证据时写「市场无同类成品」。
+- 把完整背包或无依据的整包方案列为可开发方向；把「帖子恰好在某季节发布」当成季节使用条件，或在未披露地点时推定常年低温市场。
 - 用规则命中、关键词匹配或历史标签冒充盲审。
 - 编造评审票据、引文或回测结果。
 - 把另一组读到的材料当作本组证据。
