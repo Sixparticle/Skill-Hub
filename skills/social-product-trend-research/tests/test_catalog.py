@@ -165,7 +165,43 @@ class Catalog(CatalogBase):
         opportunities = read_csv(out / "opportunities.csv")
         self.assertEqual(len(needs), 1, "one demand is counted once")
         self.assertEqual(len(opportunities), 2, "each form is judged separately")
-        self.assertEqual({o["opportunity_status"] for o in opportunities}, {"暂不推进", "优先研究"})
+        self.assertEqual({o["opportunity_status"] for o in opportunities}, {"暂不推进", "待验证"})
+
+    def test_product_evidence_gates_priority_and_preserves_real_need(self):
+        stamp = "2026-01-10T00:00:00+00:00"
+        quote = "the strap slips and I made a clip"
+        evidence = [dict(id=f"p{i}", author=f"a{i}", thread=f"t{i % 4}", kind="post",
+                         published_at=stamp, quote=quote) for i in range(8)]
+        ready = [dict(platform="Reddit", id=e["id"], author=e["author"],
+                      text=quote, published_at=stamp) for e in evidence]
+        snap = snapshot(self.d / "snap", ready=ready)
+        review = self.write_review(self.d / "review.json", [problem("need", extra={"in_report": True})])
+        heat = self.d / "heat.json"
+        for i, item in enumerate(evidence[:3]):
+            item.update(actions=["diy", "paid_solution"] if i == 0 else ["diy"], action_quote=quote)
+        packet = dict(as_of=END, problems={"need": {"Reddit": {"evidence": evidence}}})
+        heat.write_text(json.dumps(packet), encoding="utf-8")
+        out = self.run_catalog(snap, review, self.d / "passed", ("--heat-evidence", str(heat)))
+        self.assertEqual(read_csv(out / "opportunities.csv")[0]["opportunity_status"], "优先研究")
+        result = json.loads((out / "product-evidence.json").read_text(encoding="utf-8"))["need"]
+        self.assertEqual(result["level"], "pending", "fixed heat controls are independently required")
+        self.assertEqual(result["platforms"]["Reddit"]["demand_strength"]["action_authors"], 3)
+        del evidence[2]["actions"]
+        heat.write_text(json.dumps(packet), encoding="utf-8")
+        out = self.run_catalog(snap, review, self.d / "held", ("--heat-evidence", str(heat)))
+        self.assertTrue(flag(read_csv(out / "needs.csv")[0]["verified"]))
+        self.assertEqual(read_csv(out / "opportunities.csv")[0]["opportunity_status"], "待验证")
+        self.assertFalse(flag(read_csv(out / "opportunities.csv")[0]["in_report"]))
+
+    def test_one_thread_cannot_pass_the_product_gate(self):
+        from evaluate_problem_heat import evaluate_problem, timestamp
+
+        evidence = [dict(id=f"c{i}", author=f"a{i}", thread="viral", kind="comment",
+                         published_at=END, actions=["purchase_attempt"], action_quote="I tried to order")
+                    for i in range(12)]
+        result = evaluate_problem({"Reddit": {"evidence": evidence}}, timestamp(END))
+        self.assertTrue(result["platforms"]["Reddit"]["resonance"]["count_gate"])
+        self.assertEqual(result["product_evidence_platforms"], [])
 
     # T07: a single vote, a repeated reviewer id, an unadjudicated disagreement and an
     # unreviewed historical problem are all reported and kept out of the verified subtotal.

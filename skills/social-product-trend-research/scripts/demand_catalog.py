@@ -20,9 +20,10 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
+from evaluate_problem_heat import evaluate_problem, timestamp
 from report_quality import audit as quality_audit, main_line_text
 
-CODE_VERSION = "demand_catalog/1.1"
+CODE_VERSION = "demand_catalog/1.2"
 NEED_STATUS = ("confirmed", "pending", "rejected")
 OPPORTUNITY = ("优先研究", "待验证", "暂不推进")
 MARKET_ONLY_PATTERNS = (
@@ -97,6 +98,34 @@ def quote_present(quote, texts):
     return any(needle in key_of(text) for text in texts)
 
 
+def product_evidence(path, cutoff, lookup, dates, authors):
+    if path is None:
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if timestamp(data["as_of"]) != cutoff or data.get("days", 28) != 28:
+        raise ValueError("product evidence must use the snapshot cutoff and a 28-day window")
+    results = {}
+    for problem_id, platforms in data["problems"].items():
+        for platform, sample in platforms.items():
+            identities = {}
+            for row in sample["evidence"]:
+                material = (platform, str(row["id"]))
+                identity = (row["author"], row["thread"], row["kind"])
+                if identity != identities.setdefault(material, identity):
+                    raise ValueError(f"evidence {material} has conflicting identities")
+                if authors.get(material) and authors[material] != row["author"]:
+                    raise ValueError(f"evidence {material} does not match the snapshot author")
+                published = dates.get(material)
+                if not published or timestamp(published) != timestamp(row["published_at"]):
+                    raise ValueError(f"evidence {material} does not match the snapshot date")
+                texts = lookup.get(material, [])
+                if not quote_present(row.get("quote"), texts) or (row.get("actions") and
+                        not quote_present(row.get("action_quote"), texts)):
+                    raise ValueError(f"evidence {material} has an unverified quote")
+        results[problem_id] = evaluate_problem(platforms, cutoff)
+    return results
+
+
 def check_votes(problem):
     """Return (final decision, gaps, votes, adjudicator).
 
@@ -163,6 +192,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--snapshot-dir", type=Path, required=True)
+    parser.add_argument("--heat-evidence", type=Path, help="reviewed 28-day discussion and action evidence")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--reads", type=Path, help="read log for this variant")
     parser.add_argument("--previous-catalog", type=Path, help="previous period catalog for change tracking")
@@ -176,13 +206,16 @@ def main():
         window = (datetime.fromisoformat(manifest["window"]["start"]),
                   datetime.fromisoformat(manifest["window"]["end"]))
         lookup = build_lookup(args.snapshot_dir)
-        dates = {}
+        dates, authors = {}, {}
         for name in ("ready.jsonl", "comments.jsonl"):
             path = Path(args.snapshot_dir) / name
             if not path.exists():
                 continue
             for row in read_jsonl(path):
-                dates[(row["platform"], str(row["id"]))] = row.get("published_at")
+                material = (row["platform"], str(row["id"]))
+                dates[material] = row.get("published_at")
+                authors[material] = row.get("author")
+        signals = product_evidence(args.heat_evidence, window[1], lookup, dates, authors)
         reads = read_jsonl(args.reads) if args.reads and args.reads.exists() else []
         read_ids = {f"{r['platform']}:{r['id']}" for r in reads}
         problems = review.get("problems") or []
@@ -255,6 +288,9 @@ def main():
                                     reason="exclusion rests on supply or market maturity alone"))
             forms = problem.get("forms") or []
             verified = final == "eligible" and not reasons and not rejudge
+            signal = signals.get(problem.get("problem_id"), {})
+            qualifying_platforms = signal.get("product_evidence_platforms", [])
+            signal_ready = verified and bool(qualifying_platforms)
             history = problem.get("history") or {}
             relation = history.get("relation") or problem.get("origin") or "unknown"
             need_row = dict(
@@ -272,7 +308,9 @@ def main():
                 forms=len(forms), votes=len(votes),
                 adjudicator=(adjudicator or {}).get("reviewer"),
                 merged_ids="|".join(seen_problem_keys[sem]["merged_ids"]),
-                in_report=bool(problem.get("in_report")))
+                in_report=bool(problem.get("in_report")),
+                product_evidence_platforms="|".join(qualifying_platforms),
+                product_evidence_ready=signal_ready)
             qrow = quality_by_pid.get(problem.get("problem_id")) or {}
             qfields = qrow.get("main_row_fields") or {}
             qsem = qrow.get("semantic_counts") or {}
@@ -298,6 +336,7 @@ def main():
             ))
             needs.append(need_row)
             qforms = {f.get("form_id"): f for f in (qrow.get("forms") or [])}
+            effective_statuses = {}
             for form in forms:
                 status = form.get("opportunity_status") or form.get("status")
                 if status not in OPPORTUNITY:
@@ -305,6 +344,11 @@ def main():
                                         problem_id=problem.get("problem_id"), form_id=form.get("id"),
                                         status=status))
                     status = "待验证"
+                if status == "优先研究" and not signal_ready:
+                    status = "待验证"
+                    missing.append(dict(kind="product_evidence_not_ready", problem_id=problem.get("problem_id"),
+                                        reasons=f"form {form.get('id')}: requires an eligible need and verified discussion and actions"))
+                effective_statuses[form.get("id")] = status
                 opportunities.append(dict(
                     form_id=form.get("id"), problem_id=problem.get("problem_id"),
                     form=form.get("form") or form.get("description"),
@@ -314,7 +358,9 @@ def main():
                     reason=form.get("reason"), next_check=form.get("next_check"),
                     evidence="|".join(str(x.get("id")) if isinstance(x, dict) else str(x)
                                        for x in (form.get("evidence") or [])),
-                    verified=verified, in_report=bool(problem.get("in_report")) and status == "优先研究"))
+                    verified=verified, in_report=bool(problem.get("in_report")) and status == "优先研究",
+                    product_evidence_ready=signal_ready,
+                    product_evidence_platforms="|".join(qualifying_platforms)))
                 qform = qforms.get(form.get("id")) or {}
                 opportunity_row = opportunities[-1]
                 opportunity_row.update(dict(
@@ -331,7 +377,7 @@ def main():
                 for form in forms:
                     key = (problem.get("problem_id"), form.get("id"))
                     old = previous.get(key)
-                    new_status = form.get("opportunity_status") or form.get("status")
+                    new_status = effective_statuses[form.get("id")]
                     if old and old.get("opportunity_status") != new_status:
                         changes.append(dict(run_id=review.get("run_id"), problem_id=problem.get("problem_id"),
                                             form_id=form.get("id"), old_status=old.get("opportunity_status"),
@@ -362,13 +408,17 @@ def main():
                    "usage_scene", "target_object", "main_line", "prototype_status", "feedback_request",
                    "market_supply", "market_evidence", "exclusion_reason", "unverified",
                    "semantic_checked", "semantic_mismatch", "semantic_corrected", "semantic_pending",
-                   "seasonal_exclusion", "seasonal_basis", "whole_pack_excluded", "attachment_held"], needs)
+                   "seasonal_exclusion", "seasonal_basis", "whole_pack_excluded", "attachment_held",
+                   "product_evidence_ready", "product_evidence_platforms"], needs)
         write_csv(out / "opportunities.csv",
                   ["form_id", "problem_id", "form", "opportunity_status", "market_due", "market_status",
                    "representative_asin", "purchaseable", "sales_basis", "reason", "next_check",
                    "evidence", "verified", "in_report", "form_type", "solution_scope",
                    "solves_obstacle", "fit_evidence", "compatibility_limits", "exclusion_reason",
-                   "seasonal_exclusion", "whole_pack_exclusion"], opportunities)
+                   "seasonal_exclusion", "whole_pack_exclusion",
+                   "product_evidence_ready", "product_evidence_platforms"], opportunities)
+        (out / "product-evidence.json").write_text(json.dumps(signals, ensure_ascii=False, indent=2) + "\n",
+                                                   encoding="utf-8")
         write_jsonl(out / "changes.jsonl", changes)
         write_csv(out / "missing-evidence.csv", ["kind", "problem_id", "platform", "id", "material",
                                                  "quote", "reasons"], [
@@ -395,6 +445,7 @@ def main():
                 for pid in {o["problem_id"] for o in opportunities if o["opportunity_status"] == status}
                 for _ in (pid,))),
             verified_opportunities=sum(1 for o in opportunities if o["verified"]),
+            needs_product_evidence_ready=sum(1 for n in needs if n["product_evidence_ready"]),
             in_report_opportunities=sum(1 for o in opportunities if o["in_report"]),
             market_due=sum(1 for o in opportunities if o["market_due"]),
             market_checked=sum(1 for o in opportunities if o["market_status"]),

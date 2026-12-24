@@ -13,6 +13,9 @@ from statistics import median
 SPREAD = ((8, 4, 90), (20, 8, 95))
 RESONANCE = ((10, 90), (25, 95))
 LEVELS = ("below_threshold", "hot", "very_hot")
+ACTION_TYPES = ("purchase_attempt", "paid_solution", "replaced_solution", "diy", "repeated_workaround")
+ACTION_AUTHORS = 3
+ACTION_THREADS = 2
 
 
 def timestamp(value):
@@ -106,6 +109,8 @@ def evaluate_platform(sample, as_of, days=28):
     threads = defaultdict(set)
     comments = defaultdict(set)
     originators = defaultdict(set)
+    action_authors = defaultdict(set)
+    action_threads = defaultdict(set)
     for thread, author in sample.get("thread_owners", {}).items():
         originators[key(thread)].add(key(author))
     for record in sample["evidence"]:
@@ -122,12 +127,24 @@ def evaluate_platform(sample, as_of, days=28):
         threads[thread].add(author)
         if kind == "comment":
             comments[thread].add(author)
+        actions = record.get("actions", [])
+        if not isinstance(actions, list) or any(action not in ACTION_TYPES for action in actions):
+            raise ValueError("actions must be a list of supported firsthand actions")
+        if actions:
+            key(record.get("id"))
+            key(record.get("action_quote"))
+            for action in actions:
+                action_authors[action].add(author)
+            action_threads[thread].add(author)
     for thread in comments:
         comments[thread].difference_update(originators[thread])
 
     spread_threads = independent_threads(threads)
     spread_gates = [len(authors) >= people and spread_threads >= needed
                     for people, needed, _ in SPREAD]
+    actors = len(set().union(*action_authors.values()))
+    action_thread_count = independent_threads(action_threads)
+    strength_met = actors >= ACTION_AUTHORS and action_thread_count >= ACTION_THREADS
     panel = sample.get("density_panel")
     density = rank = None
     peers = []
@@ -162,6 +179,15 @@ def evaluate_platform(sample, as_of, days=28):
         "authors": len(authors),
         "threads": len(threads),
         "independent_threads": spread_threads,
+        "discussion_base": ("met" if spread_gates[0] else
+                            "below_threshold" if sample.get("spread_covered") is True else "pending"),
+        "demand_strength": {
+            "status": ("met" if strength_met else
+                       "below_threshold" if sample.get("actions_covered") is True else "pending"),
+            "action_authors": actors,
+            "action_threads": action_thread_count,
+            "authors_by_action": {action: len(ids) for action, ids in sorted(action_authors.items())},
+        },
         "gaps": {
             "spread_coverage_missing": sample.get("spread_covered") is not True,
             "resonance_coverage_missing": sample.get("resonance_covered") is not True,
@@ -201,7 +227,11 @@ def evaluate_problem(platforms, as_of, days=28):
                 for route in ("spread", "resonance")}
     level = ("very_hot" if "very_hot" in statuses else "hot" if "hot" in statuses else
              "pending" if not statuses or "pending" in statuses else "below_threshold")
-    return {"level": level, "platforms": results}
+    eligible_platforms = [name for name, result in results.items()
+                          if result["discussion_base"] == "met" and
+                          result["demand_strength"]["status"] == "met"]
+    return {"level": level, "platforms": results,
+            "product_evidence_platforms": sorted(eligible_platforms)}
 
 
 def main():
