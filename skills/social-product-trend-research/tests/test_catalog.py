@@ -182,7 +182,7 @@ class Catalog(CatalogBase):
         packet = dict(as_of=END, problems={"need": {"Reddit": {"evidence": evidence}}})
         heat.write_text(json.dumps(packet), encoding="utf-8")
         out = self.run_catalog(snap, review, self.d / "passed", ("--heat-evidence", str(heat)))
-        self.assertEqual(read_csv(out / "opportunities.csv")[0]["opportunity_status"], "优先研究")
+        self.assertEqual(read_csv(out / "opportunities.csv")[0]["opportunity_status"], "待验证")
         result = json.loads((out / "product-evidence.json").read_text(encoding="utf-8"))["need"]
         self.assertEqual(result["level"], "pending", "fixed heat controls are independently required")
         self.assertEqual(result["platforms"]["Reddit"]["demand_strength"]["action_authors"], 3)
@@ -192,6 +192,35 @@ class Catalog(CatalogBase):
         self.assertTrue(flag(read_csv(out / "needs.csv")[0]["verified"]))
         self.assertEqual(read_csv(out / "opportunities.csv")[0]["opportunity_status"], "待验证")
         self.assertFalse(flag(read_csv(out / "opportunities.csv")[0]["in_report"]))
+
+    def test_market_evidence_can_support_single_social_report(self):
+        review_evidence = dict(asin="B000000001", review_id="review1", quote="My strap kept slipping",
+                               relation="adjacent", match="same_obstacle", source_ref="reviews-response.json")
+        validation = dict(route="adjacent", assessment="supported", reason="同一滑动障碍，且有独立搜索信号",
+                          checks={
+                              "amazon_reviews": dict(status="checked", scope="该 ASIN 的近期样本",
+                                                     records=[review_evidence]),
+                              "amazon_search": dict(status="checked", scope="Amazon US 自然月",
+                                                    records=[dict(keyword="strap slipping clip", period="2026-01",
+                                                                  relevance="direct", search_volume=18,
+                                                                  source_ref="keywords-response.json")]),
+                              "google_trends": dict(status="unavailable", scope="所查关键词未返回趋势序列"),
+                          })
+        snap = snapshot(self.d / "snap", ready=[dict(platform="Reddit", id="post1",
+                                                     text="the strap keeps slipping off", published_at=END)])
+        pinned = problem("need", forms=[dict(id="form1", form="clip", opportunity_status="优先研究",
+                                            demand_validation=validation)])
+        for label, change, expected in [
+                ("adjacent-with-same-obstacle", None, "优先研究"),
+                ("not-the-same-obstacle", "adjacent", "待验证")]:
+            with self.subTest(label=label):
+                if change:
+                    review_evidence["match"] = change
+                    validation["checks"]["amazon_search"]["records"][0]["relevance"] = change
+                review = self.write_review(self.d / "review.json", [pinned])
+                out = self.run_catalog(snap, review, self.d / label)
+                self.assertEqual(read_csv(out / "opportunities.csv")[0]["opportunity_status"], expected)
+                self.assertTrue((out / "demand-validation.jsonl").exists())
 
     def test_one_thread_cannot_pass_the_product_gate(self):
         from evaluate_problem_heat import evaluate_problem, timestamp

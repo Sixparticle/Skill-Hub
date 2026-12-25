@@ -20,10 +20,11 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
+from demand_validation import review_demand
 from evaluate_problem_heat import evaluate_problem, timestamp
 from report_quality import audit as quality_audit, main_line_text
 
-CODE_VERSION = "demand_catalog/1.2"
+CODE_VERSION = "demand_catalog/1.3"
 NEED_STATUS = ("confirmed", "pending", "rejected")
 OPPORTUNITY = ("优先研究", "待验证", "暂不推进")
 MARKET_ONLY_PATTERNS = (
@@ -290,7 +291,6 @@ def main():
             verified = final == "eligible" and not reasons and not rejudge
             signal = signals.get(problem.get("problem_id"), {})
             qualifying_platforms = signal.get("product_evidence_platforms", [])
-            signal_ready = verified and bool(qualifying_platforms)
             history = problem.get("history") or {}
             relation = history.get("relation") or problem.get("origin") or "unknown"
             need_row = dict(
@@ -310,7 +310,7 @@ def main():
                 merged_ids="|".join(seen_problem_keys[sem]["merged_ids"]),
                 in_report=bool(problem.get("in_report")),
                 product_evidence_platforms="|".join(qualifying_platforms),
-                product_evidence_ready=signal_ready)
+                product_evidence_ready=False)
             qrow = quality_by_pid.get(problem.get("problem_id")) or {}
             qfields = qrow.get("main_row_fields") or {}
             qsem = qrow.get("semantic_counts") or {}
@@ -338,6 +338,9 @@ def main():
             qforms = {f.get("form_id"): f for f in (qrow.get("forms") or [])}
             effective_statuses = {}
             for form in forms:
+                demand = review_demand(form.get("demand_validation"))
+                signal_ready = verified and need_row["need_status"] == "confirmed" and demand["ready"]
+                need_row["product_evidence_ready"] |= signal_ready
                 status = form.get("opportunity_status") or form.get("status")
                 if status not in OPPORTUNITY:
                     missing.append(dict(kind="unknown_opportunity_status",
@@ -347,7 +350,7 @@ def main():
                 if status == "优先研究" and not signal_ready:
                     status = "待验证"
                     missing.append(dict(kind="product_evidence_not_ready", problem_id=problem.get("problem_id"),
-                                        reasons=f"form {form.get('id')}: requires an eligible need and verified discussion and actions"))
+                                        reasons=f"form {form.get('id')}: requires an eligible need and documented demand validation"))
                 effective_statuses[form.get("id")] = status
                 opportunities.append(dict(
                     form_id=form.get("id"), problem_id=problem.get("problem_id"),
@@ -360,6 +363,10 @@ def main():
                                        for x in (form.get("evidence") or [])),
                     verified=verified, in_report=bool(problem.get("in_report")) and status == "优先研究",
                     product_evidence_ready=signal_ready,
+                    demand_validation_route=demand["route"],
+                    demand_validation_status=demand["assessment"],
+                    demand_validation_reason=demand["reason"],
+                    demand_supporting_sources="|".join(demand["supporting_sources"]),
                     product_evidence_platforms="|".join(qualifying_platforms)))
                 qform = qforms.get(form.get("id")) or {}
                 opportunity_row = opportunities[-1]
@@ -416,9 +423,15 @@ def main():
                    "evidence", "verified", "in_report", "form_type", "solution_scope",
                    "solves_obstacle", "fit_evidence", "compatibility_limits", "exclusion_reason",
                    "seasonal_exclusion", "whole_pack_exclusion",
-                   "product_evidence_ready", "product_evidence_platforms"], opportunities)
+                   "product_evidence_ready", "product_evidence_platforms", "demand_validation_route",
+                   "demand_validation_status", "demand_validation_reason", "demand_supporting_sources"], opportunities)
         (out / "product-evidence.json").write_text(json.dumps(signals, ensure_ascii=False, indent=2) + "\n",
                                                    encoding="utf-8")
+        write_jsonl(out / "demand-validation.jsonl", [
+            dict(problem_id=problem.get("problem_id"), form_id=form.get("id"),
+                 **review_demand(form.get("demand_validation")))
+            for problem in problems for form in (problem.get("forms") or [])
+        ])
         write_jsonl(out / "changes.jsonl", changes)
         write_csv(out / "missing-evidence.csv", ["kind", "problem_id", "platform", "id", "material",
                                                  "quote", "reasons"], [

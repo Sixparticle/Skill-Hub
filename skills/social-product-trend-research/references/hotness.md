@@ -17,7 +17,7 @@
 
 ## 本期等级
 
-产品优先研究另外检查[讨论基数与需求强度](demand-evidence.md)。多串计数线、实际行动计数线和固定对照热度分别保留。单串共鸣可以单独判热，不能代替多串讨论基数。
+产品优先研究按[讨论基数与需求强度](demand-evidence.md)综合评审商品评论和搜索证据。下表的计数线用于社媒热度，单串共鸣与多串讨论分别记录。旧 `product_evidence_platforms` 仅作计数诊断。
 
 按平台逐路核算。任一路达标即入榜。两路都达标时都展示，标题用较高级别。平台数单独报告。
 
@@ -75,6 +75,7 @@ python scripts/evaluate_problem_heat.py evidence.json
 ```
 
 - 可选 `days` 在输入顶层设置，默认 28。时间窗左开右闭。账号键、讨论串键在同平台规范化，转帖映射到原串。把原作者已知、但主帖正文没有进入证据表的串，以 `thread_owners` 提供“串键 → 作者键”映射。
+- 记录实际行动时在 `evidence` 条目填样本 `id`、亲历 `quote`、`actions` 数组和对应的 `action_quote`。动作可用 `purchase_attempt`、`paid_solution`、`replaced_solution`、`diy`、`repeated_workaround`。`actions_covered` 为 true 仅表示完成了计划内行动证据核查，人数结果供描述和补证使用。
 - 确认固定样本可比后填 `density_panel`，字段为 `eligible_threads`、`matching_threads`、`peer_matching_threads`。后者为同一个分母下各对照问题的讨论串数。
 - 确认评论对照可比后填 `resonance_panel`，字段为 `sampled_threads`、`peer_peak_commenters`。前者包括已成功取样且确认是零的串，后者为各对照问题的最强串人数。当前问题的可比峰值从具名串复算。
 - `spread_covered`、`resonance_covered` 默认 false。只有走完预定且具可比性的入口和深度，才把相应字段设为 true。七天 `weekly_panel` 从本周到最早周共五项，每项为 `eligible_threads`、`matching_threads`，缺采填 null。
