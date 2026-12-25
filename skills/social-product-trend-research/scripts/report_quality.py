@@ -293,6 +293,10 @@ def form_classification(form):
     label = str(form.get("form") or form.get("description") or "")
     explicit = form.get("form_type") or form.get("solution_scope")
     text = " ".join([label, str(explicit or "")])
+    if (explicit == "mature_common_same_form" or form.get("solution_scope") == "mature_common_same_form"
+            or re.search(r"(?:雨伞|自动伞|折叠伞|整伞|抗风复位伞|^umbrellas?|\b(?:compact |automatic |folding |rain )umbrellas?)$",
+                         label.strip(), re.IGNORECASE)):
+        return "mature_common_same_form"
     if contains_any(text, WHOLE_PACK_TERMS) or form.get("solution_scope") == "whole_pack_redesign":
         return "whole_backpack"
     if contains_any(text, ATTACHMENT_TERMS) or form.get("solution_scope") in (
@@ -314,7 +318,13 @@ def check_forms(problem):
                     solves_obstacle=form.get("solves_obstacle"), fit_evidence=form.get("fit_evidence"),
                     compatibility_limits=form.get("compatibility_limits"), reason=reason,
                     excluded=False, held=False, issues=[])
-        if classification == "whole_backpack":
+        if classification == "mature_common_same_form":
+            item["excluded"] = True
+            item["exclusion_reason"] = "成熟通用品同形态开发排除"
+            if status != "暂不推进":
+                item["issues"].append(issue("mature_common_same_form_not_excluded", pid,
+                                            item["exclusion_reason"], field="opportunity_status"))
+        elif classification == "whole_backpack":
             item["excluded"] = True
             item["exclusion_reason"] = ("整包形态排除：完整背包需适配不同身形与背负需求，"
                                         "多型号设计、打样和备货超出当前成本限制")
@@ -442,7 +452,7 @@ def audit(review, snapshot_dir=None):
                                  mismatch=statuses["mismatch"], corrected=statuses["corrected"],
                                  pending=statuses["pending"]),
             forms=forms,
-            whole_pack_excluded=any(f["excluded"] for f in forms),
+            whole_pack_excluded=any(f["classification"] == "whole_backpack" for f in forms),
             attachment_held=any(f["held"] for f in forms),
             seasonality=season,
             issues=issues,
@@ -457,7 +467,10 @@ def audit(review, snapshot_dir=None):
         semantic_mismatch_or_corrected=semantic_counts["mismatch"] + semantic_counts["corrected"],
         semantic_corrected=semantic_counts["corrected"],
         semantic_pending=semantic_counts["pending"],
-        whole_pack_excluded_forms=sum(1 for d in details for f in d["forms"] if f["excluded"]),
+        whole_pack_excluded_forms=sum(1 for d in details for f in d["forms"]
+                                      if f["classification"] == "whole_backpack"),
+        mature_common_excluded_forms=sum(1 for d in details for f in d["forms"]
+                                         if f["classification"] == "mature_common_same_form"),
         attachment_held_forms=sum(1 for d in details for f in d["forms"] if f["held"]),
         seasonal_excluded_problems=sum(1 for d in details if d["seasonality"]["excluded"]),
         issues=len(all_issues), blocking_issues=len(blocking),

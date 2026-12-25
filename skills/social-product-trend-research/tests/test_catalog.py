@@ -232,6 +232,38 @@ class Catalog(CatalogBase):
         self.assertTrue(result["platforms"]["Reddit"]["resonance"]["count_gate"])
         self.assertEqual(result["product_evidence_platforms"], [])
 
+    def test_mature_common_same_form_is_excluded_before_market_research(self):
+        form_names = {
+            "durable": "耐开合轻型自动伞",
+            "wind": "抗风复位伞",
+            "replaceable": "可换件的整伞",
+            "other": "便携收纳盒",
+            "repair": "独立雨伞维修包",
+        }
+        forms = [dict(id=form_id, form=name, opportunity_status="优先研究", market_due=True)
+                 for form_id, name in form_names.items()]
+        forms[3]["form_type"] = "mature_common_same_form"
+        snap = snapshot(self.d / "snap")
+        review = self.write_review(self.d / "review.json", [problem(
+            "umbrella", forms=forms, extra={"in_report": True})])
+        out = self.run_catalog(snap, review, self.d / "catalog")
+        needs = read_csv(out / "needs.csv")
+        self.assertEqual(needs[0]["need_status"], "confirmed")
+        self.assertTrue(flag(needs[0]["verified"]))
+        opportunities = {row["form_id"]: row for row in read_csv(out / "opportunities.csv")}
+        for form_id in ("durable", "wind", "replaceable", "other"):
+            row = opportunities[form_id]
+            self.assertEqual(row["opportunity_status"], "暂不推进")
+            self.assertFalse(flag(row["market_due"]))
+            self.assertFalse(flag(row["in_report"]))
+            self.assertFalse(flag(row["whole_pack_exclusion"]))
+            self.assertTrue(flag(row["mature_common_exclusion"]))
+            self.assertEqual(row["exclusion_reason"], "成熟通用品同形态开发排除")
+        repair = opportunities["repair"]
+        self.assertFalse(flag(repair["mature_common_exclusion"]))
+        self.assertTrue(flag(repair["market_due"]))
+        self.assertEqual(repair["opportunity_status"], "待验证")
+
     # T07: a single vote, a repeated reviewer id, an unadjudicated disagreement and an
     # unreviewed historical problem are all reported and kept out of the verified subtotal.
     def test_t07_incomplete_review_blocks_the_difference(self):

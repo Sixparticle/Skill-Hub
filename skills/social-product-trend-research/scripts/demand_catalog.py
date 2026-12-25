@@ -338,8 +338,11 @@ def main():
             qforms = {f.get("form_id"): f for f in (qrow.get("forms") or [])}
             effective_statuses = {}
             for form in forms:
+                qform = qforms.get(form.get("id")) or {}
+                mature_common_excluded = qform.get("classification") == "mature_common_same_form"
                 demand = review_demand(form.get("demand_validation"))
-                signal_ready = verified and need_row["need_status"] == "confirmed" and demand["ready"]
+                signal_ready = (verified and not mature_common_excluded and
+                                need_row["need_status"] == "confirmed" and demand["ready"])
                 need_row["product_evidence_ready"] |= signal_ready
                 status = form.get("opportunity_status") or form.get("status")
                 if status not in OPPORTUNITY:
@@ -347,7 +350,9 @@ def main():
                                         problem_id=problem.get("problem_id"), form_id=form.get("id"),
                                         status=status))
                     status = "待验证"
-                if status == "优先研究" and not signal_ready:
+                if mature_common_excluded:
+                    status = "暂不推进"
+                elif status == "优先研究" and not signal_ready:
                     status = "待验证"
                     missing.append(dict(kind="product_evidence_not_ready", problem_id=problem.get("problem_id"),
                                         reasons=f"form {form.get('id')}: requires an eligible need and documented demand validation"))
@@ -355,20 +360,20 @@ def main():
                 opportunities.append(dict(
                     form_id=form.get("id"), problem_id=problem.get("problem_id"),
                     form=form.get("form") or form.get("description"),
-                    opportunity_status=status, market_due=bool(form.get("market_due")),
+                    opportunity_status=status, market_due=bool(form.get("market_due")) and not mature_common_excluded,
                     market_status=form.get("market_status"), representative_asin=form.get("representative_asin"),
                     purchaseable=form.get("purchaseable"), sales_basis=form.get("sales_basis"),
                     reason=form.get("reason"), next_check=form.get("next_check"),
                     evidence="|".join(str(x.get("id")) if isinstance(x, dict) else str(x)
                                        for x in (form.get("evidence") or [])),
-                    verified=verified, in_report=bool(problem.get("in_report")) and status == "优先研究",
+                    verified=verified and not mature_common_excluded,
+                    in_report=bool(problem.get("in_report")) and status == "优先研究",
                     product_evidence_ready=signal_ready,
                     demand_validation_route=demand["route"],
                     demand_validation_status=demand["assessment"],
                     demand_validation_reason=demand["reason"],
                     demand_supporting_sources="|".join(demand["supporting_sources"]),
                     product_evidence_platforms="|".join(qualifying_platforms)))
-                qform = qforms.get(form.get("id")) or {}
                 opportunity_row = opportunities[-1]
                 opportunity_row.update(dict(
                     form_type=form.get("form_type") or qform.get("classification"),
@@ -378,7 +383,8 @@ def main():
                     compatibility_limits=form.get("compatibility_limits"),
                     exclusion_reason=qform.get("exclusion_reason") or form.get("exclusion_reason"),
                     seasonal_exclusion=bool(qseason.get("excluded")),
-                    whole_pack_exclusion=bool(qform.get("excluded")),
+                    whole_pack_exclusion=qform.get("classification") == "whole_backpack",
+                    mature_common_exclusion=mature_common_excluded,
                 ))
             if previous:
                 for form in forms:
@@ -422,7 +428,7 @@ def main():
                    "representative_asin", "purchaseable", "sales_basis", "reason", "next_check",
                    "evidence", "verified", "in_report", "form_type", "solution_scope",
                    "solves_obstacle", "fit_evidence", "compatibility_limits", "exclusion_reason",
-                   "seasonal_exclusion", "whole_pack_exclusion",
+                   "seasonal_exclusion", "whole_pack_exclusion", "mature_common_exclusion",
                    "product_evidence_ready", "product_evidence_platforms", "demand_validation_route",
                    "demand_validation_status", "demand_validation_reason", "demand_supporting_sources"], opportunities)
         (out / "product-evidence.json").write_text(json.dumps(signals, ensure_ascii=False, indent=2) + "\n",
@@ -473,6 +479,7 @@ def main():
                                   corrected=quality["summary"]["semantic_corrected"],
                                   pending=quality["summary"]["semantic_pending"]),
             quality_whole_pack_excluded_forms=quality["summary"]["whole_pack_excluded_forms"],
+            quality_mature_common_excluded_forms=quality["summary"]["mature_common_excluded_forms"],
             quality_attachment_held_forms=quality["summary"]["attachment_held_forms"],
             quality_seasonal_excluded_problems=quality["summary"]["seasonal_excluded_problems"],
             changes=len(changes), posts_read=len(reads))
