@@ -157,3 +157,5 @@
 - **历史入口。** 按覆盖表逐格取指定日期段：对每个公开群组 URL 用 `anyapi.facebook.group.posts` 的 `CHRONOLOGICAL` 翻页；公开主页用 `scrapecreators.x.v1-facebook-profile-posts` 和 `scrapecreators.x.v1-facebook-profile-reels`；需要定向补帖时用 `justoneapi.x.facebook-search-post-v1`。记录群组或主页、排序、页深和实际扫到的日期范围。
 - **日期复核。** 按原帖发布时间判窗；`RECENT_ACTIVITY`、`TOP_POSTS` 只用于补查，重新活跃的旧帖按原发布时间作背景，不计入当期窗口。缺发布时间或只有相对时间的帖子留作线索，不计入覆盖。
 - **备用路径。** 群组列表在指定日期段低产时，改用公开主页帖子或 Reels、群组内搜索、外部搜索 `site:facebook.com` 或 `treg.web.search` 找公开原帖；仍取不回时写明已试入口和受限日期段。
+
+首批与每次切换接口时按[字段核对与详情补全](reading-evidence.md)复查信息深度。分报平台出现、日期段覆盖、正文可用、实际阅读和补证成功率。

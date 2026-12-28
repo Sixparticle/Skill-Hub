@@ -1,0 +1,43 @@
+# 从素材到可复核的判断
+
+## 采集与补全
+
+首批按平台、接口、内容类型留存原始回包、请求 ID、采集时间和版本。按[采样要求](platform-sampling.md)核对计划格。用下列命令冻结已归档运行，检查 coverage.json 中各字段的非空数。按每个入口检查标题、正文、作者、链接、时间、根帖和媒体。字段存在仍须抽看是否截断。正文为零或明显偏低时，抽取同 ID 详情，记录接口缺失、原帖无正文、媒体帖、删除、失败或已取回。原样本与补全版分开冻结，禁止拼接不同作者、帖子或版本。
+
+```sh
+python -B scripts/prepare_rescreen.py --run-dir run --output-dir .
+python -B scripts/semantic_review.py --input snapshot/ready.jsonl --output-dir posts
+python -B scripts/semantic_review.py --input snapshot/comments.jsonl --output-dir comments
+```
+
+预算沿用[采集规则](collection.md)，单轮默认 $3，保留约 $1.50 给固定对照、定向补证及市场核验。卖家精灵另记额度。逐批记录已知免费、付费、失败、未知费用和前后余额。可用 --balance-delta-micro 传入前后余额差（微美元）。按 call_id 核对重复及跨批请求，用 unique_known_micro 查看已知去重小计，unexplained_micro 查看未解释差额，未对账时保留差额和已知小计，禁止将差额归因或声明等预算。按每条有效新增正文、评论、独立证据的成本决定是否续采。
+
+## 实际阅读
+
+日常继续按原排序、平台及来源轮转、易漏复核和分层随机抽审分配预算。保留原版 reading_plan.py 的 A/B 对照。semantic_review.py 可接收已分层的原始行子集或 reading_plan.py 导出的 queue.jsonl（复用原排队顺序时加 --keep-order），默认按显性分排列。只在并行实验加 `--discovery`，按显性、行动、付款与失败共现、各平台低排名探索的字符目标 45/20/20/15 交织。预先冻结种子、时间上限和阅读预算。匹配仅作线索，未命中不排除。ranked.jsonl 记录每条素材的所有命中和排名，严禁提供给盲读者。无文字的素材另走可复看画面流程。
+
+只给阅读者 reading.json 当次列出的 read-*.jsonl，分批实际阅读，记录耗时。每条回传一行，原样复制平台、ID、layer、version。每个独立问题在 decisions 中各写一项，无提名也写一项并说明原因。未知填 null。quote 必须连续取自本版，follow_up 写明补证价值或停止理由。例如
+
+```json
+{"platform":"Reddit","id":"p","layer":"body","version":"复制包内版本","reviewer":"reader-a","decisions":[{"who":"租客","task":"固定薄板","obstacle":"滑脱","attempt":"购买夹子","result":"仍滑脱","residual":"薄边夹不稳","candidate":true,"quote":"I bought a clip but it still slips.","follow_up":"核对板厚与同款正常案例"}]}
+```
+
+```sh
+python -B scripts/semantic_review.py --input snapshot/ready.jsonl --reads posts-log.jsonl --output-dir posts-next
+```
+
+续跑使用相同参数及累计回执。只计算 verified-reads.jsonl，分报已核层级、过期、无文字、未读及受限。保存每批原始回执，复用同一版本只算一次。正文改变任务时记录前后结论、改判依据。辨认显性困难、实际尝试、购买对象、结果和剩余问题，区分原话、事实、推断与设想。称隐性发现时说明去掉该行为后是否仍可由文字抱怨得出。标题或摘要不能证明尝试结果。需要时补画面及替代解释。对已选方向主动查原作者更新、独立购买失败和已解决反例，另抽普通评论发现新任务。定向材料单列，禁止回填固定对照分母。
+
+## 进入需求库
+
+归档用 platform 与原始 id，另存 parent_id 直接上级、thread_id 根帖、thread_source 恢复方式、published_at、edited_at、collected_at、content_version。时间带时区，对象格式快照含起止时点，旧版数组窗口为左闭右开。后编辑版本且无截止日前原文时只作后验验证。无法恢复根帖时不计串。已知根帖冲突先查原始回包。对照组只合并本组各层已核回执作为 reads.jsonl，并以同一快照传给 demand_catalog.py。
+
+按[价值评审](demand-value.md)逐条写 evidence。核实同一用户类型、对象、任务、条件、故障与目标后填 same_task。role 可用 firsthand、suggestion、hearsay、resonance、counterevidence、purchase_concern。仅同任务、语义 checked 或 corrected 的 firsthand 计亲历。一个作者可有多条记录。保留原话和连续子引，举例
+
+```json
+{"evidence_id":"e1","platform":"Reddit","id":"p","type":"text","quote":"I bought a clip but it still slips.","role":"firsthand","same_task":true,"summary":"买过夹子仍会滑脱","semantic":{"status":"checked"},"action_quote":"bought a clip","purchase_quote":"bought a clip","purchased_object":"clip","result":"failed","result_quote":"still slips"}
+```
+
+result 仅在明确时填 failed、unresolved、solved。未知省略。建议不等于采用，求文件、询价、购买其他商品分别用 intent 的 file、price、other_purchase。明确愿付费或已购买该形态才用 willing_to_pay 或 paid_for_form，并填 intent_form_id 与 intent_quote。核对购买对象与付费目的。
+
+按 participant-evidence.jsonl 回溯每条证据。needs.csv 的 firsthand_authors、actor_authors、paid_failure_authors、unresolved_authors、solved_authors 按问题内平台与账号去重，多角色可交叉，跨平台不可宣称独立人数。known_threads 为可定位的不同根帖数。独立串另按[热度算法](hotness.md)复算，热度包的作者、根帖、时间和引句须与亲历行一致。保留旧人数到新人数的逐条差异和原因。

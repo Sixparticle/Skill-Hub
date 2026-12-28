@@ -14,17 +14,19 @@ import argparse
 import csv
 import hashlib
 import json
-import re
 import unicodedata
 from collections import Counter, defaultdict
-from datetime import datetime
 from pathlib import Path
 
 from demand_validation import review_demand
+from material_trace import snapshot_window, count_people, identity_error, participant, present
+from semantic_review import content, validate_reads
+from demand_evidence import PROTOCOL, TEXT, find_visual, merge_problems, visual_lookup, norm
+from value_review import CLAIMS, assess, claim_state, save_boards
 from evaluate_problem_heat import evaluate_problem, timestamp
 from report_quality import audit as quality_audit, main_line_text
 
-CODE_VERSION = "demand_catalog/1.3"
+CODE_VERSION = "demand_catalog/2.0"
 NEED_STATUS = ("confirmed", "pending", "rejected")
 OPPORTUNITY = ("优先研究", "待验证", "暂不推进")
 MARKET_ONLY_PATTERNS = (
@@ -69,23 +71,19 @@ def write_csv(path, header, rows):
 
 def key_of(text):
     text = unicodedata.normalize("NFKC", str(text or "")).casefold()
-    return re.sub(r"[^0-9a-z一-鿿]+", "", text)
-
-
-def semantic_key(problem):
-    return (key_of(problem.get("scenario")), key_of(problem.get("task")), key_of(problem.get("obstacle")))
+    return "".join(c for c in text if c.isalnum())
 
 
 def build_lookup(snapshot):
     """Map a material to every text version that was actually seen for it."""
     lookup = defaultdict(list)
-    for name in ("ready.jsonl", "comments.jsonl"):
+    for name in ("ready.jsonl", "comments.jsonl", "supplemental.jsonl"):
         path = Path(snapshot) / name
         if not path.exists():
             continue
         for row in read_jsonl(path):
             key = (row["platform"], str(row["id"]))
-            lookup[key].append(row.get("text") or "")
+            lookup[key].append(row.get("text") or content(row)[1])
             lookup[key].extend(row.get("also_seen_texts") or [])
     return lookup
 
@@ -99,7 +97,7 @@ def quote_present(quote, texts):
     return any(needle in key_of(text) for text in texts)
 
 
-def product_evidence(path, cutoff, lookup, dates, authors):
+def product_evidence(path, cutoff, lookup, dates, authors, materials, checked, strict, missing):
     if path is None:
         return {}
     data = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -107,10 +105,28 @@ def product_evidence(path, cutoff, lookup, dates, authors):
         raise ValueError("product evidence must use the snapshot cutoff and a 28-day window")
     results = {}
     for problem_id, platforms in data["problems"].items():
+        invalid = False
         for platform, sample in platforms.items():
             identities = {}
             for row in sample["evidence"]:
+                if row.get("type", "text") not in TEXT:
+                    raise ValueError("only verified first-hand text belongs in heat evidence")
+                if not row.get("id") or not row.get("quote"):
+                    raise ValueError("catalog heat evidence requires both sample id and exact quote")
                 material = (platform, str(row["id"]))
+                if strict:
+                    source = materials.get(material, {})
+                    match = checked.get((problem_id, material, norm(row["quote"])))
+                    if (not match or not match["firsthand"] or not match["thread_id"]
+                            or identity_error(row, source, cutoff)
+                            or row["kind"] != ("comment" if source.get("kind") == "comment" else "post")
+                            or source.get("phase") not in (None, "fixed", "discovery", "discovery_comments")
+                            or source.get("request") == "unmatched"
+                            or (row.get("actions") and not match["actor"])):
+                        invalid = True
+                        missing.append(dict(kind="unverified_heat_input", problem_id=problem_id,
+                                            platform=platform, id=row.get("id")))
+                        continue
                 identity = (row["author"], row["thread"], row["kind"])
                 if identity != identities.setdefault(material, identity):
                     raise ValueError(f"evidence {material} has conflicting identities")
@@ -123,7 +139,8 @@ def product_evidence(path, cutoff, lookup, dates, authors):
                 if not quote_present(row.get("quote"), texts) or (row.get("actions") and
                         not quote_present(row.get("action_quote"), texts)):
                     raise ValueError(f"evidence {material} has an unverified quote")
-        results[problem_id] = evaluate_problem(platforms, cutoff)
+        if not invalid:
+            results[problem_id] = evaluate_problem(platforms, cutoff)
     return results
 
 
@@ -133,16 +150,18 @@ def check_votes(problem):
     A problem only counts as reviewed with two independent votes and, when the two
     disagree, an adjudication by a third independent reviewer.
     """
-    reasons = []
+    reasons = list(problem.get("review_gaps") or [])
     votes = [v for v in (problem.get("votes") or []) if v.get("reviewer")]
-    reviewers = [v["reviewer"] for v in votes]
+    reviewers = [v["reviewer"].strip().casefold() for v in votes]
+    if len(votes) > 2 or any(not r for r in reviewers):
+        reasons.append("invalid_reviewer_count")
     if len(votes) < 2:
         reasons.append("fewer_than_two_votes")
     if len(set(reviewers)) != len(reviewers):
         reasons.append("duplicate_reviewer_id")
     decisions = [v.get("decision") for v in votes]
     adjudicator = problem.get("adjudicator") or {}
-    adjudicator_id = adjudicator.get("reviewer")
+    adjudicator_id = (adjudicator.get("reviewer") or "").strip().casefold()
     if len(decisions) == 2 and decisions[0] != decisions[1]:
         if not adjudicator_id:
             reasons.append("disagreement_without_adjudication")
@@ -184,8 +203,8 @@ def register_catalog(registry, run_id, fingerprint, payload):
     return dict(status="registered", run_id=run_id, path=str(path))
 
 
-def fingerprint_of(needs, opportunities):
-    blob = json.dumps(dict(needs=needs, opportunities=opportunities), ensure_ascii=False, sort_keys=True)
+def fingerprint_of(needs, opportunities, review):
+    blob = json.dumps(dict(needs=needs, opportunities=opportunities, review=review), ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
@@ -204,22 +223,49 @@ def main():
     try:
         review = json.loads(args.review.read_text(encoding="utf-8-sig"))
         manifest = json.loads((Path(args.snapshot_dir) / "manifest.json").read_text(encoding="utf-8-sig"))
-        window = (datetime.fromisoformat(manifest["window"]["start"]),
-                  datetime.fromisoformat(manifest["window"]["end"]))
+        window = snapshot_window(manifest)
         lookup = build_lookup(args.snapshot_dir)
-        dates, authors = {}, {}
-        for name in ("ready.jsonl", "comments.jsonl"):
+        visuals = visual_lookup(args.snapshot_dir)
+        comments = set()
+        originals = set()
+        dates, authors, materials = {}, {}, {}
+        for name in ("ready.jsonl", "comments.jsonl", "supplemental.jsonl"):
             path = Path(args.snapshot_dir) / name
             if not path.exists():
                 continue
             for row in read_jsonl(path):
                 material = (row["platform"], str(row["id"]))
+                if not row.get("text"):
+                    row["text"] = content(row)[1]
+                if name == "comments.jsonl":
+                    row["kind"] = "comment"
+                    comments.add(material)
+                elif row.get("kind") in ("post", "video") and row.get("author") and row.get("url"):
+                    originals.add(material)
+                if material in materials:
+                    prior = materials[material]
+                    if any(row.get(k) != prior.get(k) for k in ("author", "published_at", "kind")):
+                        prior["conflicting_identity"] = True
+                    continue
+                materials[material] = row
                 dates[material] = row.get("published_at")
                 authors[material] = row.get("author")
-        signals = product_evidence(args.heat_evidence, window[1], lookup, dates, authors)
-        reads = read_jsonl(args.reads) if args.reads and args.reads.exists() else []
+        heat_ids = (set(json.loads(args.heat_evidence.read_text(encoding="utf-8-sig"))["problems"])
+                    if args.heat_evidence else set())
+        reads = read_jsonl(args.reads) if args.reads else []
         read_ids = {f"{r['platform']}:{r['id']}" for r in reads}
-        problems = review.get("problems") or []
+        problems = merge_problems(review.get("problems") or [])
+        review["problems"] = problems
+        protocol = review.get("value_protocol")
+        if protocol not in (None, PROTOCOL):
+            raise ValueError("unknown value protocol")
+        strict = protocol == PROTOCOL or any(
+            "H1" in p or any(any(h in f for h in CLAIMS[1:]) for f in p["forms"]) for p in problems)
+        if strict:
+            review["value_protocol"] = PROTOCOL
+            if args.reads:
+                validated, _ = validate_reads(materials.values(), reads)
+                read_ids = {f"{p}:{i}" for p, i in validated}
         quality = quality_audit(review, args.snapshot_dir)
         quality_by_pid = {row["problem_id"]: row for row in quality["problems"]}
         previous = {}
@@ -237,49 +283,108 @@ def main():
         opportunities = []
         changes = []
         missing = []
-        seen_problem_keys = {}
+        merged_aliases = set()
+        participants, decisions, checked = [], [], {}
+        heat_keys = set()
         for problem in problems:
             final, reasons, votes, adjudicator = check_votes(problem)
             evidence = problem.get("evidence") or []
             quoted = 0
+            valid_ids, original_ids, positive_ids = set(), set(), set()
+            issue_start = len(missing)
+            seen_ids = set()
+            pid = problem["problem_id"]
+            people = []
+            merged_aliases.update(problem["merged_ids"])
             for item in evidence:
                 key = (item.get("platform"), str(item.get("id")))
-                texts = lookup.get(key)
-                if texts is None:
-                    missing.append(dict(kind="evidence_not_in_snapshot", problem_id=problem.get("problem_id"),
-                                        platform=item.get("platform"), id=item.get("id")))
+                kind = item.get("type", "text")
+                ident = item.get("evidence_id")
+                if ident:
+                    if ident in seen_ids:
+                        raise ValueError(f"duplicate evidence_id in {pid}: {ident}")
+                    seen_ids.add(ident)
+                if kind in ("inference", "hypothesis"):
                     continue
-                if not (item.get("quote") or "").strip():
-                    continue
-                if quote_present(item.get("quote"), texts):
+                material = f"{key[0]}:{key[1]}"
+                issue = None
+                stamp = dates.get(key)
+                original = key in originals and key not in comments
+                if kind == "visual":
+                    record = find_visual(item, visuals)
+                    if not record or not ident:
+                        issue = "visual_unverified"
+                    else:
+                        stamp = record["published_at"]
+                        original = True
+                elif kind not in TEXT:
+                    issue = "unknown_evidence_type"
+                elif key not in lookup:
+                    issue = "evidence_not_in_snapshot"
+                elif not quote_present(item.get("quote"), lookup[key]):
+                    issue = "quote_not_found"
+                elif strict and not any(norm(item["quote"]) in norm(text) for text in lookup[key]):
+                    issue = "quote_not_contiguous"
+                elif strict and (not ident or not authors.get(key)):
+                    issue = "missing_evidence_identity"
+                if strict and not issue:
+                    source = record if kind == "visual" else materials[key]
+                    if not present(key[0]) or not present(item.get("id")) or not present(ident):
+                        issue = "missing_evidence_identity"
+                    elif kind != "visual" and content(source)[0] == "title" and any(
+                            item.get(k) for k in ("action_quote", "purchase_quote", "result_quote", "intent_quote")):
+                        issue = "title_needs_detail"
+                    elif item.get("material_id", material) != material:
+                        issue = "wrong_material_id"
+                    elif source.get("conflicting_identity"):
+                        issue = "conflicting_identity"
+                    else:
+                        issue = identity_error(item, source, window[1])
+                    if not issue and kind != "visual" and norm(item["quote"]) not in norm(source.get("text")):
+                        issue = "unverified_text_version"
+                if issue is None:
+                    try:
+                        in_window = stamp and window[0] <= timestamp(stamp) <= window[1]
+                    except (TypeError, AttributeError, ValueError):
+                        in_window = False
+                    if not in_window:
+                        issue = "evidence_out_of_window"
+                    elif args.reads and material not in read_ids:
+                        issue = "evidence_not_read_in_this_variant"
+                if strict and not issue and kind != "visual":
+                    try:
+                        person = participant(item, source, pid)
+                        people.append(person)
+                        checked[(problem.get("heat_key") or pid, key, norm(item["quote"]))] = person
+                    except ValueError:
+                        issue = "invalid_behavior_quote"
+                if issue:
+                    missing.append(dict(kind=issue, problem_id=pid, platform=key[0],
+                                        id=key[1], material=material, quote=item.get("quote")))
+                elif not ident:
                     quoted += 1
                 else:
-                    missing.append(dict(kind="quote_not_found", problem_id=problem.get("problem_id"),
-                                        platform=item.get("platform"), id=item.get("id"),
-                                        quote=item.get("quote")))
-                stamp = dates.get(key)
-                if stamp:
-                    try:
-                        when = datetime.fromisoformat(stamp)
-                    except ValueError:
-                        when = None
-                    if when is not None and not (window[0] <= when <= window[1]):
-                        missing.append(dict(kind="evidence_out_of_window",
-                                            problem_id=problem.get("problem_id"),
-                                            platform=item.get("platform"), id=item.get("id")))
-                if read_ids:
-                    material = f"{item.get('platform')}:{item.get('id')}"
-                    if material not in read_ids:
-                        missing.append(dict(kind="evidence_not_read_in_this_variant",
-                                            problem_id=problem.get("problem_id"), material=material))
-            sem = semantic_key(problem)
-            if sem in seen_problem_keys:
-                seen_problem_keys[sem].setdefault("merged_ids", []).append(problem.get("problem_id"))
-                for row in needs:
-                    if row["problem_id"] == seen_problem_keys[sem]["problem_id"]:
-                        row["merged_ids"] = "|".join(seen_problem_keys[sem]["merged_ids"])
-                continue
-            seen_problem_keys[sem] = dict(problem_id=problem.get("problem_id"), merged_ids=[problem.get("problem_id")])
+                    quoted += int(kind in TEXT)
+                    valid_ids.add(ident)
+                    if not strict or kind == "visual" or person["firsthand"]:
+                        positive_ids.add(ident)
+                        if original:
+                            original_ids.add(ident)
+            participants.extend(people)
+            problem_conflicts = [c for c in problem["merge_conflicts"] if not c["field"].startswith("forms.")]
+            if problem_conflicts:
+                reasons.append("merge_conflict")
+            if strict and len(missing) > issue_start:
+                reasons.append("invalid_evidence")
+            if strict and any(v.get("decision") not in ("eligible", "pending", "excluded")
+                              or not present(v.get("reason")) for v in votes):
+                reasons.append("invalid_vote")
+            if strict and len({v.get("decision") for v in votes}) > 1 and not present(adjudicator.get("reason")):
+                reasons.append("missing_adjudication_reason")
+            if strict and not positive_ids:
+                reasons.append("no_verified_evidence")
+            if strict and any(not present(f.get("id")) for f in problem["forms"]):
+                raise ValueError(f"{pid}: missing or duplicate form id")
             rejudge = market_only_exclusion(problem, final)
             if reasons:
                 missing.append(dict(kind="review_incomplete", problem_id=problem.get("problem_id"),
@@ -289,14 +394,27 @@ def main():
                                     reason="exclusion rests on supply or market maturity alone"))
             forms = problem.get("forms") or []
             verified = final == "eligible" and not reasons and not rejudge
-            signal = signals.get(problem.get("problem_id"), {})
-            qualifying_platforms = signal.get("product_evidence_platforms", [])
+            heat_key = problem.get("heat_key") or pid
+            if strict and heat_key in heat_keys:
+                raise ValueError("heat_key reused across distinct problems")
+            heat_keys.add(heat_key)
+            if len(problem["merged_ids"]) > 1 and any(
+                    i in heat_ids and i != heat_key for i in problem["merged_ids"]):
+                raise ValueError(f"{pid}: reconcile heat evidence under one heat_key before counting")
+            h1 = claim_state("H1", problem.get("H1"), valid_ids)
+            if h1 == "supported" and not (set(problem["H1"]["support"]) & positive_ids):
+                h1 = "pending"
+            if problem_conflicts:
+                h1 = "pending"
+            has_errors = len(missing) > issue_start
             history = problem.get("history") or {}
             relation = history.get("relation") or problem.get("origin") or "unknown"
+            if strict and problem.get("need_status", "pending") not in NEED_STATUS:
+                raise ValueError(f"{pid}: invalid need_status")
             need_row = dict(
                 problem_id=problem.get("problem_id"), scenario=problem.get("scenario"),
                 task=problem.get("task"), obstacle=problem.get("obstacle"),
-                need_status=problem.get("need_status") or ("confirmed" if verified else
+                need_status=problem.get("need_status") or ("pending" if strict else "confirmed" if verified else
                                                            "pending" if final == "pending" else "rejected"),
                 decision=final, intervention=problem.get("intervention"), test=problem.get("test"),
                 verified=verified, review_complete=not reasons, needs_rejudgement=rejudge,
@@ -307,9 +425,11 @@ def main():
                 comment_only=bool(problem.get("comment_only")),
                 forms=len(forms), votes=len(votes),
                 adjudicator=(adjudicator or {}).get("reviewer"),
-                merged_ids="|".join(seen_problem_keys[sem]["merged_ids"]),
+                merged_ids="|".join(problem["merged_ids"]), heat_key=heat_key, heat_level="pending",
+                heat_platforms="", **count_people(people),
+                valid_evidence=len(valid_ids), H1=h1, merge_conflicts=len(problem["merge_conflicts"]),
                 in_report=bool(problem.get("in_report")),
-                product_evidence_platforms="|".join(qualifying_platforms),
+                product_evidence_platforms="",
                 product_evidence_ready=False)
             qrow = quality_by_pid.get(problem.get("problem_id")) or {}
             qfields = qrow.get("main_row_fields") or {}
@@ -334,46 +454,90 @@ def main():
                 whole_pack_excluded=bool(qrow.get("whole_pack_excluded")),
                 attachment_held=bool(qrow.get("attachment_held")),
             ))
+            if strict and (reasons or rejudge or final == "pending") and need_row["need_status"] == "confirmed":
+                need_row["need_status"] = "pending"
+            valid_evidence_count = len(valid_ids)
             needs.append(need_row)
             qforms = {f.get("form_id"): f for f in (qrow.get("forms") or [])}
             effective_statuses = {}
             for form in forms:
                 qform = qforms.get(form.get("id")) or {}
                 mature_common_excluded = qform.get("classification") == "mature_common_same_form"
+                excluded = (qform.get("excluded") or qseason.get("excluded")
+                            or form.get("scope") == "excluded")
                 demand = review_demand(form.get("demand_validation"))
+                conflicts = [c for c in problem["merge_conflicts"]
+                             if c["field"].startswith(f"forms.{form.get('id')}.")]
+                if conflicts:
+                    missing.append(dict(kind="form_conflict", problem_id=pid, id=form.get("id")))
+                quality_ok = not (has_errors or qform.get("issues") or not qrow.get("main_row_readable")
+                                  or (strict and qsem.get("checked", 0) < valid_evidence_count)
+                                  or qsem.get("pending") or qsem.get("mismatch")
+                                  or any(i["kind"] in ("unsupported_market_claim", "hypothesis_in_summary",
+                                                       "seasonal_assumption_only") for i in qrow["issues"]))
+                assessment = assess(problem, form, demand, valid_ids, bool(original_ids),
+                                    verified and not excluded, quality_ok, conflicts, h1)
+                if conflicts:
+                    assessment["market_complete"] = False
+                qualified = strict and assessment["value_ready"]
                 signal_ready = (verified and not mature_common_excluded and
                                 need_row["need_status"] == "confirmed" and demand["ready"])
-                need_row["product_evidence_ready"] |= signal_ready
+                if strict:
+                    signal_ready = qualified
                 status = form.get("opportunity_status") or form.get("status")
+                initial = form.get("initial_status", status)
+                requested = status
+                override = form.get("override") or {}
+                refs = override.get("refs") or []
+                invalid_override = initial != status and not (
+                    initial in OPPORTUNITY and present(override.get("reviewer"))
+                    and present(override.get("reason")) and isinstance(refs, list)
+                    and refs and set(refs) <= valid_ids)
+                if strict and invalid_override:
+                    missing.append(dict(kind="unsubstantiated_override", problem_id=pid, id=form.get("id")))
+                    status = "待验证"
+                    qualified = signal_ready = False
+                    assessment["value_ready"] = False
+                    assessment["value_gaps"] = (assessment["value_gaps"] + "|override").strip("|")
                 if status not in OPPORTUNITY:
                     missing.append(dict(kind="unknown_opportunity_status",
                                         problem_id=problem.get("problem_id"), form_id=form.get("id"),
                                         status=status))
                     status = "待验证"
-                if mature_common_excluded:
+                if excluded or any((form.get(h) or {}).get("veto") for h in CLAIMS[1:]):
+                    qualified = signal_ready = False
                     status = "暂不推进"
                 elif status == "优先研究" and not signal_ready:
                     status = "待验证"
                     missing.append(dict(kind="product_evidence_not_ready", problem_id=problem.get("problem_id"),
                                         reasons=f"form {form.get('id')}: requires an eligible need and documented demand validation"))
+                need_row["product_evidence_ready"] |= signal_ready
                 effective_statuses[form.get("id")] = status
+                decisions.append(dict(problem_id=pid, form_id=form.get("id"), initial_status=initial,
+                                      requested_status=requested, override=override, final_status=status,
+                                      value_gaps=assessment["value_gaps"], excluded=bool(excluded),
+                                      veto=[h for h in CLAIMS[1:] if (form.get(h) or {}).get("veto")]))
                 opportunities.append(dict(
                     form_id=form.get("id"), problem_id=problem.get("problem_id"),
                     form=form.get("form") or form.get("description"),
-                    opportunity_status=status, market_due=bool(form.get("market_due")) and not mature_common_excluded,
+                    initial_status=initial, requested_status=requested,
+                    opportunity_status=status, market_due=bool(form.get("market_due")) and not excluded,
                     market_status=form.get("market_status"), representative_asin=form.get("representative_asin"),
                     purchaseable=form.get("purchaseable"), sales_basis=form.get("sales_basis"),
                     reason=form.get("reason"), next_check=form.get("next_check"),
                     evidence="|".join(str(x.get("id")) if isinstance(x, dict) else str(x)
                                        for x in (form.get("evidence") or [])),
-                    verified=verified and not mature_common_excluded,
+                    verified=verified and not excluded and not conflicts and
+                    (not strict or (form.get("scope") == "eligible" and form.get("fit_verified") is True)),
+                    **assessment, high_value=qualified and status == "优先研究",
+                    **{h + "_reason": (form.get(h) or {}).get("reason") for h in CLAIMS[1:]},
                     in_report=bool(problem.get("in_report")) and status == "优先研究",
                     product_evidence_ready=signal_ready,
                     demand_validation_route=demand["route"],
                     demand_validation_status=demand["assessment"],
                     demand_validation_reason=demand["reason"],
                     demand_supporting_sources="|".join(demand["supporting_sources"]),
-                    product_evidence_platforms="|".join(qualifying_platforms)))
+                    product_evidence_platforms=""))
                 opportunity_row = opportunities[-1]
                 opportunity_row.update(dict(
                     form_type=form.get("form_type") or qform.get("classification"),
@@ -381,11 +545,14 @@ def main():
                     solves_obstacle=form.get("solves_obstacle"),
                     fit_evidence=form.get("fit_evidence"),
                     compatibility_limits=form.get("compatibility_limits"),
-                    exclusion_reason=qform.get("exclusion_reason") or form.get("exclusion_reason"),
+                    exclusion_reason=(qform.get("exclusion_reason") or form.get("exclusion_reason")
+                                      or (qseason.get("basis") if qseason.get("excluded") else None)),
                     seasonal_exclusion=bool(qseason.get("excluded")),
                     whole_pack_exclusion=qform.get("classification") == "whole_backpack",
                     mature_common_exclusion=mature_common_excluded,
                 ))
+            if strict:
+                need_row["in_report"] = any(o["problem_id"] == pid and o["in_report"] for o in opportunities)
             if previous:
                 for form in forms:
                     key = (problem.get("problem_id"), form.get("id"))
@@ -406,7 +573,20 @@ def main():
                                         new_status=need_row["need_status"],
                                         change_date=(review.get("as_of") or ""),
                                         reason="need status changed", evidence=None, next_check=None))
-        covered_history = {n["problem_id"] for n in needs}
+        signals = product_evidence(args.heat_evidence, window[1], lookup, dates, authors,
+                                   materials, checked, strict, missing)
+        by_problem = {}
+        for need in needs:
+            signal = signals.get(need["heat_key"], {})
+            need["heat_level"] = signal.get("level", "pending")
+            need["heat_platforms"] = "|".join(name for name, data in signal.get("platforms", {}).items()
+                                              if any(data[k]["level"] in ("hot", "very_hot")
+                                                     for k in ("spread", "resonance")))
+            by_problem[need["problem_id"]] = "|".join(signal.get("product_evidence_platforms", []))
+            need["product_evidence_platforms"] = by_problem[need["problem_id"]]
+        for form in opportunities:
+            form["product_evidence_platforms"] = by_problem[form["problem_id"]]
+        covered_history = merged_aliases
         for pid in sorted(known_history):
             if pid not in covered_history:
                 missing.append(dict(kind="historical_problem_not_reviewed", problem_id=pid, reasons="missing"))
@@ -422,7 +602,8 @@ def main():
                    "market_supply", "market_evidence", "exclusion_reason", "unverified",
                    "semantic_checked", "semantic_mismatch", "semantic_corrected", "semantic_pending",
                    "seasonal_exclusion", "seasonal_basis", "whole_pack_excluded", "attachment_held",
-                   "product_evidence_ready", "product_evidence_platforms"], needs)
+                   "product_evidence_ready", "product_evidence_platforms", "heat_key", "heat_level",
+                   "heat_platforms", *count_people([]), "H1", "valid_evidence", "merge_conflicts"], needs)
         write_csv(out / "opportunities.csv",
                   ["form_id", "problem_id", "form", "opportunity_status", "market_due", "market_status",
                    "representative_asin", "purchaseable", "sales_basis", "reason", "next_check",
@@ -430,7 +611,13 @@ def main():
                    "solves_obstacle", "fit_evidence", "compatibility_limits", "exclusion_reason",
                    "seasonal_exclusion", "whole_pack_exclusion", "mature_common_exclusion",
                    "product_evidence_ready", "product_evidence_platforms", "demand_validation_route",
-                   "demand_validation_status", "demand_validation_reason", "demand_supporting_sources"], opportunities)
+                   "demand_validation_status", "demand_validation_reason", "demand_supporting_sources",
+                   *CLAIMS, "H2_reason", "H3_reason", "H4_reason", "us_fit", "market_complete",
+                   "query_complete", "traceable_reviews", "matching_reviews", "failed_reviews",
+                   "solved_reviews", "incomplete_reviews", "initial_status", "requested_status",
+                   "value_ready", "value_gaps", "high_value"], opportunities)
+        write_jsonl(out / "participant-evidence.jsonl", participants)
+        write_jsonl(out / "decisions.jsonl", decisions)
         (out / "product-evidence.json").write_text(json.dumps(signals, ensure_ascii=False, indent=2) + "\n",
                                                    encoding="utf-8")
         write_jsonl(out / "demand-validation.jsonl", [
@@ -447,7 +634,18 @@ def main():
                   [dict(kind=i["kind"], problem_id=i["problem_id"], field=i.get("field"),
                         evidence_id=i.get("evidence_id"), detail=i["detail"])
                    for i in quality["issues"]])
+        (out / "merged-review.json").write_text(json.dumps(review, ensure_ascii=False, indent=2)
+                                                + "\n", encoding="utf-8")
+        boards = save_boards(out, needs, opportunities, write_csv)
+        due = [o for o in opportunities if o["market_due"]]
+        complete = sum(o["market_complete"] for o in due)
+        adjacent = [o for o in due if o["demand_validation_route"] == "adjacent"]
         summary = dict(
+            review_digest=hashlib.sha256(args.review.read_bytes()).hexdigest(),
+            reads_digest=hashlib.sha256(args.reads.read_bytes()).hexdigest() if args.reads else None,
+            **boards, value_protocol=review.get("value_protocol") or "legacy",
+            confirmed_needs=sum(n["need_status"] == "confirmed" for n in needs),
+            merge_conflicts=sum(n["merge_conflicts"] for n in needs),
             code_version=CODE_VERSION, experiment=review.get("experiment"), variant=review.get("variant"),
             run_id=review.get("run_id"), rule_version=review.get("rule_version"),
             review_protocol=review.get("review_protocol"),
@@ -463,11 +661,19 @@ def main():
                 status for status in OPPORTUNITY
                 for pid in {o["problem_id"] for o in opportunities if o["opportunity_status"] == status}
                 for _ in (pid,))),
-            verified_opportunities=sum(1 for o in opportunities if o["verified"]),
+            scope_verified_forms=sum(1 for o in opportunities if o["verified"]),
+            verified_opportunities=boards["high_value_forms"],
             needs_product_evidence_ready=sum(1 for n in needs if n["product_evidence_ready"]),
             in_report_opportunities=sum(1 for o in opportunities if o["in_report"]),
-            market_due=sum(1 for o in opportunities if o["market_due"]),
-            market_checked=sum(1 for o in opportunities if o["market_status"]),
+            market_due=len(due), market_checked=complete,
+            queries_complete=sum(o["query_complete"] for o in due),
+            forms_with_traceable_reviews=sum(bool(o["traceable_reviews"]) for o in due),
+            forms_with_matching_reviews=sum(bool(o["matching_reviews"]) for o in due),
+            market_completion_rate=complete / len(due) if due else None,
+            adjacent_due=len(adjacent), adjacent_checked=sum(o["market_complete"] for o in adjacent),
+            cited_evidence=sum(n["valid_evidence"] for n in needs),
+            quoted_evidence=sum(n["quoted_evidence"] for n in needs),
+            heat_evaluated=sum(n["heat_key"] in signals for n in needs),
             missing_records=len(missing),
             missing_by_kind=dict(Counter(m["kind"] for m in missing)),
             quality_issues=quality["summary"]["issues"],
@@ -482,13 +688,14 @@ def main():
             quality_mature_common_excluded_forms=quality["summary"]["mature_common_excluded_forms"],
             quality_attachment_held_forms=quality["summary"]["attachment_held_forms"],
             quality_seasonal_excluded_problems=quality["summary"]["seasonal_excluded_problems"],
-            changes=len(changes), posts_read=len(reads))
+            changes=len(changes), posts_read=len(read_ids - {f"{p}:{i}" for p, i in comments}),
+            materials_read=len(read_ids))
         registration = None
         if args.registry and args.run_id:
             registration = register_catalog(args.registry, args.run_id,
-                                           fingerprint_of(needs, opportunities),
+                                           fingerprint_of(needs, opportunities, review),
                                            dict(needs=needs, opportunities=opportunities,
-                                                summary=summary))
+                                                review=review, summary=summary))
             summary["registration"] = registration
         (out / "catalog-summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
                                                   encoding="utf-8")

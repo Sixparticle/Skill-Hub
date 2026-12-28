@@ -2,6 +2,7 @@
 """Check comment decisions and their references against archived samples."""
 
 import argparse
+from material_trace import root
 from collections import Counter
 import json
 from pathlib import Path
@@ -38,12 +39,14 @@ def sample_key(row, location):
 
 def check(samples_path, decisions_path):
     samples = set()
-    comments = set()
+    comments = {}
     for location, row in records(samples_path):
         item = sample_key(row, location)
         samples.add(item)
         if row.get("kind") == "comment":
-            comments.add(item)
+            if root(row)[1] == "conflict":
+                raise ValueError(f"{location}: conflicting thread")
+            comments[item] = row
 
     tiktok = {item for item in comments if item[0] == "tiktok"}
     reviewed = set()
@@ -56,6 +59,12 @@ def check(samples_path, decisions_path):
             raise ValueError(f"{location}: comment {comment} is absent from the samples")
         if comment in reviewed:
             raise ValueError(f"{location}: duplicate record for comment {comment}")
+        source = comments[comment]
+        for k in ("author", "url", "parent_id"):
+            if k in row and row[k] != source.get(k):
+                raise ValueError(f"{location}: wrong {k}")
+        if "thread_id" in row and row["thread_id"] != root(source)[0]:
+            raise ValueError(f"{location}: wrong thread")
         reviewed.add(comment)
 
         assessments = row.get("assessments")

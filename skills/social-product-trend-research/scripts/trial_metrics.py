@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 import math
 from review_queue import agreement
+from demand_evidence import TEXT, visual_match, semantic_key
 import trial_history as history
 
 WIDE = {"discovery", "discovery_comments"}
@@ -71,7 +72,11 @@ def review_problems(ledger, samples, ready, snapshot, micro, requests):
                         and ledger.get("history_key") == snapshot["fingerprint"])
     old = set(snapshot["problem_ids"] or []) if snapshot else set()
     by_key = defaultdict(list)
+    visual_rows = defaultdict(list)
+    visual_ids = set()
     for s in samples:
+        if s.get("kind") == "video" and s.get("reason") in (None, "no_text"):
+            visual_rows[key(s)].append(s)
         if s["ready"]:
             by_key[key(s)].append(s)
     order = {r["name"]: i for i, r in enumerate(requests)}
@@ -86,7 +91,7 @@ def review_problems(ledger, samples, ready, snapshot, micro, requests):
     for row in ledger["problems"]:
         require(row, ("problem_id", "origin", "decision", "scenario", "task", "obstacle"))
         pid, origin, outcome = row["problem_id"].strip(), row["origin"], row["decision"]
-        signature = tuple(" ".join(row[k].casefold().split()) for k in ("scenario", "task", "obstacle"))
+        signature = semantic_key(row)
         if signature in signatures:
             raise ValueError("merge duplicate problem definitions before counting")
         signatures.add(signature)
@@ -105,6 +110,18 @@ def review_problems(ledger, samples, ready, snapshot, micro, requests):
             forms.add(form["id"])
         matched = {}
         for ev in row["evidence"]:
+            kind = ev.get("type", "text")
+            if kind in ("inference", "hypothesis"):
+                continue
+            if kind == "visual":
+                require(ev, ("platform", "id", "evidence_id"))
+                if not any(visual_match(ev, s) and ev.get("request", s["request"]) == s["request"]
+                           for s in visual_rows[key(ev)]):
+                    raise ValueError(f"unverified visual record: {pid}")
+                visual_ids.add(pid)
+                continue
+            if kind not in TEXT:
+                raise ValueError(f"unknown evidence type: {kind}")
             require(ev, ("platform", "id", "quote"))
             matches = [s for s in by_key[key(ev)] if ev["quote"] in s["text"] and
                        ("request" not in ev or ev["request"] == s["request"])]
@@ -112,6 +129,11 @@ def review_problems(ledger, samples, ready, snapshot, micro, requests):
                 raise ValueError(f"unverified quote, ID, eligibility or window: {pid}")
             for s in matches:
                 matched[(key(s), s["request"])] = s
+        if not matched and pid in visual_ids:
+            # Report separately until visual review has a comparable reading budget.
+            if row.get("in_report"):
+                raise ValueError("visual-only trial nominations require separate report review")
+            continue
         if not matched:
             raise ValueError("at least one traceable sample is required")
         posts = [s for s in matched.values() if s["kind"] != "comment"]
@@ -171,6 +193,7 @@ def review_problems(ledger, samples, ready, snapshot, micro, requests):
                 adjudicated=adjudicated, first_discoveries=discovered if verified else None, quality=quality,
                 agreement=agreement(votes) if len(reviewer_pairs) <= 1 else None,
                 ids_harmonized=ledger.get("ids_harmonized") is True, cohort_protocol=ledger.get("cohort_protocol"),
+                visual_nomination_ids=sorted(visual_ids),
                 candidate_new_ids=sorted(admitted), comment_only_ids=sorted(comment_only),
                 market_due=market_due, market_verified=market_done, heat_pending=pending_heat,
                 first_entry=dict(channels), entry_exclusive=dict(Counter(x["entry"] for x in discovered if x["unique_entry"])),

@@ -25,7 +25,9 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-CODE_VERSION = "report_quality/1.0"
+from demand_evidence import find_visual, visual_lookup, merge_problems
+
+CODE_VERSION = "report_quality/1.1"
 
 MAIN_ROW_COLUMNS = (
     "usage_scene", "target_object", "task", "obstacle", "main_line",
@@ -74,7 +76,7 @@ SEASON_WORDS = ("冬", "夏", "春", "秋", "winter", "summer", "spring", "autum
 
 def key_of(text):
     text = unicodedata.normalize("NFKC", str(text or "")).casefold()
-    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", text)
+    return "".join(c for c in text if c.isalnum())
 
 
 def read_jsonl(path):
@@ -201,7 +203,7 @@ def build_lookup(snapshot_dir):
     lookup, dates = {}, {}
     if not snapshot_dir:
         return None, dates
-    for name in ("ready.jsonl", "comments.jsonl"):
+    for name in ("ready.jsonl", "comments.jsonl", "supplemental.jsonl"):
         path = Path(snapshot_dir) / name
         if not path.exists():
             continue
@@ -289,7 +291,7 @@ def html_table(needs_rows, hide=("problem_id", "forms", "details")):
 # 4. Backpack scope: whole pack excluded, evidenced attachment held
 # ---------------------------------------------------------------------------
 
-def form_classification(form):
+def form_classification(form, context=""):
     label = str(form.get("form") or form.get("description") or "")
     explicit = form.get("form_type") or form.get("solution_scope")
     text = " ".join([label, str(explicit or "")])
@@ -299,8 +301,10 @@ def form_classification(form):
         return "mature_common_same_form"
     if contains_any(text, WHOLE_PACK_TERMS) or form.get("solution_scope") == "whole_pack_redesign":
         return "whole_backpack"
-    if contains_any(text, ATTACHMENT_TERMS) or form.get("solution_scope") in (
-            "attachment", "internal_divider", "repair_patch"):
+    pack_context = contains_any(text + " " + context, ("背包", "包内", "肩带", "背负", "backpack"))
+    if (explicit == "non_whole_part" or (pack_context and contains_any(text, ATTACHMENT_TERMS))
+            or form.get("solution_scope") in (
+                "attachment", "internal_divider", "repair_patch")):
         return "non_whole_part"
     return "unspecified"
 
@@ -310,7 +314,7 @@ def check_forms(problem):
     issues = []
     results = []
     for form in problem.get("forms") or []:
-        classification = form_classification(form)
+        classification = form_classification(form, main_line_text(problem))
         status = form.get("opportunity_status") or form.get("status")
         reason = form.get("reason") or ""
         item = dict(form_id=form.get("id"), form=form.get("form") or form.get("description"),
@@ -424,12 +428,21 @@ def check_seasonality(problem):
 
 def audit(review, snapshot_dir=None):
     lookup, _ = build_lookup(snapshot_dir)
-    problems = review.get("problems") or []
+    problems = merge_problems(review.get("problems") or [])
+    visuals = visual_lookup(snapshot_dir)
     details, all_issues = [], []
     semantic_counts = Counter()
     for problem in problems:
         pid = problem.get("problem_id")
-        sem = [check_semantic_evidence(item, pid, lookup) for item in (problem.get("evidence") or [])]
+        sem = []
+        for item in problem.get("evidence") or []:
+            if item.get("type") == "visual":
+                found = find_visual(item, visuals)
+                sem.append(dict(evidence_id=item.get("id"), status="checked" if found else "pending",
+                                issues=[] if found else [issue("visual_unverified", pid,
+                                    "画面版本、时间范围或复核记录缺失", evidence_id=item.get("id"))]))
+            elif item.get("type") not in ("inference", "hypothesis"):
+                sem.append(check_semantic_evidence(item, pid, lookup))
         statuses = Counter(s["status"] for s in sem)
         semantic_counts["checked"] += statuses["checked"] + statuses["corrected"] + statuses["mismatch"]
         semantic_counts["corrected"] += statuses["corrected"]

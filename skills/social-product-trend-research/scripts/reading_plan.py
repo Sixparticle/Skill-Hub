@@ -2,7 +2,7 @@
 """Build a layered reading plan for one offline re-screen arm.
 
 Reads a frozen snapshot (prepare_rescreen.py output) and writes, for one variant:
-a reading queue with a fixed character budget, blind reading chunks, an empty read
+a reading queue with a fixed character budget, blind reading chunks, a persistent read
 log, the stratified audit sample and the excluded material list. The script only
 schedules reading; it never decides whether a post states a real problem.
 
@@ -12,6 +12,8 @@ and low-score exploration. Both arms share the scoring rule, the seed, the budge
 unit and the comment reserve.
 """
 import argparse
+from collections import deque
+from material_trace import snapshot_window, root
 import hashlib
 import json
 import random
@@ -94,7 +96,7 @@ def write_jsonl(path, rows):
 
 
 def text_of(row):
-    return ((row.get("title") or "") + "\n" + (row.get("body") or "")).strip()
+    return (row.get("text") or ((row.get("title") or "") + "\n" + (row.get("body") or ""))).strip()
 
 
 def date_segment(stamp, window, days=7):
@@ -171,8 +173,7 @@ def build_streams(posts, window, seed):
         cut = pool[len(pool) // 2:]
         lower_half.extend(cut)
         rest.extend(pool[:len(pool) // 2])
-    rest = [r for r in rest if (r["platform"], r["id"]) not in
-            {(x["platform"], x["id"]) for x in lower_half}]
+    # The two half-slices above are disjoint.
     rng.shuffle(rest)
     explore = lower_half + rest
     seen = set()
@@ -187,7 +188,8 @@ def build_streams(posts, window, seed):
 
 def merge_streams(streams, weights, budget):
     """Interleave streams by their character share; transfer the share of exhausted streams."""
-    active = {name: list(items) for name, items in streams.items()}
+    transfers = []
+    active = {name: deque(items) for name, items in streams.items()}
     weights = dict(weights)
     spent = {name: 0 for name in streams}
     target = {name: weights[name] * budget for name in streams}
@@ -211,7 +213,7 @@ def merge_streams(streams, weights, budget):
                     best = (name, 0)
                     break
         name = best[0]
-        row = active[name].pop(0)
+        row = active[name].popleft()
         key = (row["platform"], row["id"])
         if key in used:
             continue
@@ -229,7 +231,6 @@ def merge_streams(streams, weights, budget):
     return order, transfers
 
 
-transfers = []
 
 
 def build_queue(posts, comments_by_parent, budget, comment_share, variant, window, seed):
@@ -261,12 +262,14 @@ def build_queue(posts, comments_by_parent, budget, comment_share, variant, windo
         queue.append(dict(material_id=f"{row['platform']}:{row['id']}", kind="post",
                           platform=row["platform"], id=row["id"], stream=row.get("stream", "score"),
                           score=row["score"], chars=len(text), title=row.get("title"),
-                          body=row.get("body"), source=row.get("source"),
+                          body=row.get("body"), text=text, source=row.get("source"),
                           published_at=row.get("published_at"), request=row.get("request"),
                           date_segment=row.get("date_segment")))
         for comment in comments_by_parent.get((row["platform"], row["id"]), []):
             if spent_comments >= comment_cap:
                 break
+            if not comment["text"] or spent_comments + len(comment["text"]) > comment_cap:
+                continue
             if spent_posts + spent_comments + len(comment["text"]) > budget:
                 continue
             spent_comments += len(comment["text"])
@@ -274,7 +277,7 @@ def build_queue(posts, comments_by_parent, budget, comment_share, variant, windo
             queue.append(dict(material_id=f"{row['platform']}:{comment['id']}", kind="comment",
                               platform=comment["platform"], id=comment["id"], stream="comments",
                               chars=len(comment["text"]), text=comment["text"],
-                              parent_id=comment.get("parent_id") or comment.get("parent_url"),
+                              parent_id=comment.get("parent_id"), thread_id=root(comment)[0],
                               published_at=comment.get("published_at"),
                               request=comment.get("request")))
     return dict(queue=queue, read_posts=read_posts, read_comments=read_comments,
@@ -350,7 +353,7 @@ def main():
                         help="one builds an arm queue, two builds the staged re-read batches")
     parser.add_argument("--batches", type=int, default=4, help="number of stage two batches")
     parser.add_argument("--exclude-read", action="append", type=Path, default=[],
-                        help="read log or queue whose materials are already covered")
+                        help="completed reading receipts from the same frozen snapshot")
     parser.add_argument("--exclude-audit", type=Path, help="audit sample already reviewed")
     args = parser.parse_args()
     try:
@@ -361,8 +364,7 @@ def main():
             raise ValueError("supply --budget-chars or a frozen budget in the manifest")
         seed = args.seed if args.seed is not None else manifest.get("random_seed", 0)
         share = args.comment_share
-        window = (datetime.fromisoformat(manifest["window"]["start"]),
-                  datetime.fromisoformat(manifest["window"]["end"]))
+        window = snapshot_window(manifest)
 
         if args.stage == "two":
             exclude = set()
@@ -384,7 +386,7 @@ def main():
             if args.calibration and args.calibration.exists():
                 exclude |= {l.strip() for l in args.calibration.read_text(encoding="utf-8-sig").splitlines()
                             if l.strip()}
-            ready = read_jsonl(snapshot / "ready.jsonl")
+            ready = [r for r in read_jsonl(snapshot / "ready.jsonl") if text_of(r)]
             posts = []
             for index, row in enumerate(ready):
                 text = text_of(row)
@@ -401,7 +403,7 @@ def main():
                 write_jsonl(out / "materials" / f"batch-{entry['batch']:02d}.jsonl",
                             [dict(material_id=f"{r['platform']}:{r['id']}", kind="post",
                                   platform=r["platform"], id=r["id"], score=r["score"],
-                                  chars=len(r["text"]), title=r.get("title"), body=r.get("body"),
+                                  chars=len(r["text"]), text=r["text"], title=r.get("title"), body=r.get("body"),
                                   source=r.get("source"), published_at=r.get("published_at"),
                                   date_segment=r.get("date_segment"), band=r.get("band"))
                              for r in entry["items"]])
@@ -418,11 +420,13 @@ def main():
             print(json.dumps(plan, ensure_ascii=False, indent=2))
             return
 
-        ready = read_jsonl(snapshot / "ready.jsonl")
+        ready = [r for r in read_jsonl(snapshot / "ready.jsonl") if text_of(r)]
         comments = read_jsonl(snapshot / "comments.jsonl")
         by_parent = defaultdict(list)
         for comment in comments:
-            parent = comment.get("parent_id") or (comment.get("parent_url") or "").rstrip("/").split("/")[-1]
+            parent = root(comment)[0]
+            if not parent:
+                continue
             by_parent[(comment["platform"], parent)].append(comment)
         for key in by_parent:
             by_parent[key].sort(key=lambda c: (str(c.get("published_at") or ""), str(c["id"])))
@@ -475,15 +479,12 @@ def main():
         out = args.output_dir
         (out / "materials").mkdir(parents=True, exist_ok=True)
         write_jsonl(out / "queue.jsonl", built["queue"])
-        with (out / "reads.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
-            handle.write("")
+        (out / "reads.jsonl").touch(exist_ok=True)
 
         chunks = []
         current = []
         size = 0
         for item in built["queue"]:
-            if item["kind"] != "post":
-                continue
             if size + item["chars"] > args.chunk_chars and current:
                 chunks.append(current)
                 current, size = [], 0
@@ -494,16 +495,16 @@ def main():
         for number, chunk in enumerate(chunks, 1):
             write_jsonl(out / "materials" / f"chunk-{number:03d}.jsonl", chunk)
 
-        read_ids = {f"{r['platform']}:{r['id']}" for r in built["read_posts"]}
+        queued_ids = {f"{r['platform']}:{r['id']}" for r in built["read_posts"]}
         population = []
         for post in posts:
             key = f"{post['platform']}:{post['id']}"
-            state = "read" if key in read_ids else ("holdout" if key in holdout_ids else "unread")
+            state = "queued" if key in queued_ids else ("holdout" if key in holdout_ids else "unread")
             population.append(dict(platform=post["platform"], id=post["id"], state=state,
                                    band=post["band"], score=post["score"], key=key))
         audit = []
         try:
-            audit = stratified([p for p in population if p["state"] != "read"], args.audit_per_platform, seed)
+            audit = stratified([p for p in population if p["state"] != "queued"], args.audit_per_platform, seed)
         except ValueError as error:
             audit = []
             audit_error = str(error)
@@ -515,13 +516,13 @@ def main():
             targeted = [p for p in population if p["key"] in wanted]
         else:
             for platform in PLATFORMS:
-                pool = [p for p in population if p["platform"] == platform and p["state"] != "read"]
+                pool = [p for p in population if p["platform"] == platform and p["state"] != "queued"]
                 scored = []
                 for post in posts:
                     if post["platform"] != platform:
                         continue
                     key = f"{post['platform']}:{post['id']}"
-                    if key in read_ids or key in holdout_ids:
+                    if key in queued_ids or key in holdout_ids:
                         continue
                     points, hits = priority(post["text"])
                     scored.append((-points, post["score"], key))
@@ -554,7 +555,8 @@ def main():
             run_id=manifest.get("run_id"), seed=seed, budget_chars=budget, comment_share=share,
             comment_cap=built["comment_cap"], spent_post_chars=built["spent_posts"],
             spent_comment_chars=built["spent_comments"], tail_chars=built["tail"],
-            posts_read=len(built["read_posts"]), comments_read=len(built["read_comments"]),
+            posts_queued=len(built["read_posts"]), comments_queued=len(built["read_comments"]),
+            posts_read=None, comments_read=None,
             pool_ready=len(posts), holdout=len(holdout), calibration_excluded=len(calibration),
             holdout_share=round(len(holdout) / max(1, len(eligible_posts)), 4),
             streams=dict(Counter(item.get("stream") for item in built["queue"])),

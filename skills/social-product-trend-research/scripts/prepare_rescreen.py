@@ -9,6 +9,8 @@ No network access, no market query, no semantic decision: this script only assig
 records to requests, freezes dates and reports what could not be attributed.
 """
 import argparse
+from material_trace import trace
+from semantic_review import profile
 import hashlib
 import json
 import os
@@ -22,7 +24,7 @@ import trial_history as history
 BJ = timezone(timedelta(hours=8))
 DISCOVERY = score.DISCOVERY
 SCHEMA_VERSION = 1
-CODE_VERSION = "prepare_rescreen/1.0"
+CODE_VERSION = "prepare_rescreen/1.1"
 
 
 # ---------------------------------------------------------------- utilities
@@ -175,18 +177,27 @@ def read_process_log(run_dir):
     return rows
 
 
+def request_meta(row):
+    # Both historical exports and current Treg logs, preserving billed zero.
+    meta = {key: value for source in ("_treg", "meta", "treg")
+            for key, value in (row.get(source) or {}).items() if value is not None}
+    if row.get("call_id"):
+        meta["call_id"] = row["call_id"]
+    return meta
+
+
 def build_requests(run_dir):
     """Merge the process log and the consolidated ledger into one canonical attempt list."""
     process = read_process_log(run_dir)
     merged = list(lines(Path(run_dir) / "requests.jsonl")) if (Path(run_dir) / "requests.jsonl").exists() else []
     merged_by_call = {}
     for row in merged:
-        call = (row.get("treg") or {}).get("call_id")
+        call = request_meta(row).get("call_id")
         if call:
             merged_by_call[call] = row
     attempts = []
     for index, row in enumerate(process):
-        meta = row.get("treg") or {}
+        meta = request_meta(row)
         call = meta.get("call_id")
         charged = row.get("charged_micro")
         if charged is None:
@@ -204,12 +215,12 @@ def build_requests(run_dir):
         ))
     known_calls = {a["call_id"] for a in attempts if a["call_id"]}
     for index, row in enumerate(merged):
-        call = (row.get("treg") or {}).get("call_id")
+        call = request_meta(row).get("call_id")
         if call and call in known_calls:
             continue
         charged = row.get("charged_micro")
         if charged is None:
-            charged = (row.get("treg") or {}).get("charged_micro")
+            charged = request_meta(row).get("charged_micro")
         attempts.append(dict(
             source="merged_only", ledger_file=None, original_name=row.get("name"),
             endpoint=row.get("endpoint"), phase=row.get("phase"), status=row.get("status"),
@@ -233,12 +244,16 @@ def build_requests(run_dir):
 
 def adapt_samples(run_dir, attempts, index, youtube):
     by_name = {a["name"]: a for a in attempts}
+    occurrences = Counter(a["original_name"] for a in attempts)
+    for a in attempts:
+        if a["original_name"] and occurrences[a["original_name"]] == 1:
+            by_name.setdefault(a["original_name"], a)
     samples = []
     unmatched = []
     for row in lines(Path(run_dir) / "samples.jsonl"):
         row = dict(row)
         platform = row.get("platform")
-        ident = str(row.get("id"))
+        ident = str(row.get("id") or "").strip()
         key = (platform, ident)
         hits = index.get(key) or []
         origin = "raw_response"
@@ -251,15 +266,16 @@ def adapt_samples(run_dir, attempts, index, youtube):
             archived = clean(row.get("request"))
             if archived and archived in by_name:
                 candidate = by_name[archived]
-                if candidate.get("phase") in DISCOVERY:
+                if candidate.get("phase") and row.get("phase", candidate["phase"]) == candidate["phase"]:
                     attempt, origin = candidate, "archive_request_field"
         if attempt is None:
             unmatched.append({"platform": platform, "id": ident, "kind": row.get("kind"),
                               "title": (row.get("title") or "")[:80], "reason": "no_verifiable_request"})
             row["request"] = "unmatched"
-            row["phase"] = "discovery_comments" if row.get("kind") == "comment" else "discovery"
+            row.setdefault("phase", "discovery_comments" if row.get("kind") == "comment" else "discovery")
             row["attribution"] = "unmatched"
         else:
+            row["endpoint"] = attempt["endpoint"]
             row["request"] = attempt["name"]
             row["phase"] = attempt["phase"]
             row["attribution"] = origin
@@ -307,7 +323,9 @@ def comment_pool(samples, window):
             continue
         if not (lo <= item["date"] <= hi):
             continue
-        pool[(item["platform"], item["id"])] = item
+        key = (item["platform"], item["id"])
+        if key not in pool or (pool[key].get("phase") not in DISCOVERY and item.get("phase") in DISCOVERY):
+            pool[key] = item
     return list(pool.values())
 
 
@@ -323,7 +341,7 @@ def write_jsonl(path, rows):
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def reconcile(attempts, unmatched, missing_files):
+def reconcile(attempts, unmatched, missing_files, balance_delta=None):
     by_phase = defaultdict(lambda: dict(attempts=0, ok=0, failed=0, charged_micro=0,
                                        unknown_charge=0, call_ids=set()))
     for attempt in attempts:
@@ -349,9 +367,24 @@ def reconcile(attempts, unmatched, missing_files):
     ids = [a["call_id"] for a in attempts if a.get("call_id")]
     seen = set()
     duplicates = [i for i in ids if i in seen or seen.add(i)]
+    charges = defaultdict(set)
+    for a in attempts:
+        if a.get("call_id") and a.get("charged_micro") is not None:
+            charges[a["call_id"]].add(a["charged_micro"])
+    conflicts = sorted(k for k, fees in charges.items() if len(fees) > 1)
+    known = sum(next(iter(fees)) for fees in charges.values() if len(fees) == 1)
+    difference = None if balance_delta is None else balance_delta - known
     return dict(
         phases=phases,
+        unique_known_micro=known, conflicting_call_ids=conflicts,
+        balance_delta_micro=balance_delta, unexplained_micro=difference,
+        balance_verified=difference == 0 and not conflicts and len(charges) == len(attempts),
         total_attempts=len(attempts),
+        free_attempts=sum(a.get("charged_micro") == 0 for a in attempts),
+        paid_attempts=sum((a.get("charged_micro") or 0) > 0 for a in attempts),
+        missing_call_ids=len(attempts) - len(ids),
+        reconciled=not (difference or duplicates or len(attempts) != len(ids) or unmatched or missing_files
+                        or any(a.get("charged_micro") is None for a in attempts)),
         charged_micro=sum(a.get("charged_micro") or 0 for a in attempts),
         unknown_charge_attempts=sum(1 for a in attempts if a.get("charged_micro") is None),
         distinct_call_ids=len(set(ids)),
@@ -375,6 +408,7 @@ def main():
     parser.add_argument("--budget-chars", type=int, default=0,
                         help="per-variant visible character budget; 0 leaves it unset")
     parser.add_argument("--comment-share", type=float, default=0.10)
+    parser.add_argument("--balance-delta-micro", type=int, help="observed balance before minus after, micro USD")
     parser.add_argument("--reference", type=Path,
                         help="reference scorecard to diff against (record level)")
     parser.add_argument("--reference-ids", type=Path,
@@ -387,6 +421,8 @@ def main():
         plan = load_json(run_dir / "coverage-plan.json") if (run_dir / "coverage-plan.json").exists() else {}
         state = load_json(run_dir / "state.json") if (run_dir / "state.json").exists() else {}
         window = plan.get("window_start"), plan.get("window_end")
+        if not all(window) and isinstance(plan.get("window"), dict):
+            window = plan["window"].get("start"), plan["window"].get("end")
         if not all(window) and state.get("window"):
             window = tuple(state["window"])
         if args.window_start or args.window_end:
@@ -410,27 +446,41 @@ def main():
         ready_rows = []
         for item in ready:
             ready_rows.append(dict(
-                platform=item["platform"], id=item["id"], kind=item.get("kind"), source=item.get("source"),
+                **trace(item), platform=item["platform"], id=item["id"], kind=item.get("kind"), source=item.get("source"),
                 author=item.get("author"), url=item.get("url"), request=item.get("request"),
                 phase=item.get("phase"), published_at=item.get("date") and item["date"].isoformat(),
                 chars=len(item["text"]), body_readable=item.get("body_readable"),
                 text=item["text"], title=item.get("title"), body=item.get("body") or item.get("full"),
                 also_seen_texts=[x["text"] for x in item.get("also_seen", []) if x.get("text")],
             ))
-        comments_rows = [dict(platform=c["platform"], id=c["id"], url=c.get("url"),
+        comments_rows = [dict(kind="comment", author=c.get("author"), platform=c["platform"], id=c["id"], url=c.get("url"),
                                parent_url=c.get("parent_url"),
-                               parent_id=(c.get("parent_url") or "").rstrip("/").split("/")[-1] or None,
+                               parent_id=c.get("parent_id"), **trace(c),
                                request=c.get("request"),
                                phase=c.get("phase"), published_at=c["date"].isoformat(),
                                chars=len(c["text"]), text=c["text"]) for c in comments]
+        # Visual records and non-discovery evidence never inflate text screening counts.
+        visual = [dict(row, published_at=score.parse_time(row["published_at"]).isoformat())
+                  for row in samples if score.visual_candidate(row, lo, hi)]
+        supplemental = [score.normalize(row) for row in samples
+                        if row.get("phase") not in DISCOVERY and row.get("kind") in ("post", "video")]
+        supplemental = [dict(**trace(x), platform=x["platform"], id=x["id"], text=x["text"], kind=x["kind"],
+                             phase=x["phase"], author=x["author"], url=x["url"], request=x["request"],
+                             published_at=x["date"].isoformat()) for x in supplemental
+                        if x["ready"] and lo <= x["date"] <= hi]
+        write_jsonl(out / "supplemental.jsonl", supplemental)
+        write_jsonl(out / "visual.jsonl", visual)
         write_jsonl(out / "requests.jsonl", attempts)
+        endpoints = {a["name"]: a.get("endpoint") for a in attempts if a.get("name")}
+        write_json(out / "coverage.json", profile([dict(r, endpoint=r.get("endpoint") or
+                   endpoints.get(r.get("request"))) for r in samples]))
         write_jsonl(out / "samples.jsonl", samples)
         write_jsonl(out / "ready.jsonl", ready_rows)
         write_jsonl(out / "comments.jsonl", comments_rows)
         write_jsonl(out / "unmatched.jsonl", unmatched)
 
         by_platform = Counter(r["platform"] for r in ready_rows)
-        cost = reconcile(attempts, unmatched, missing_files)
+        cost = reconcile(attempts, unmatched, missing_files, args.balance_delta_micro)
         manifest = dict(
             schema_version=SCHEMA_VERSION, code_version=CODE_VERSION, experiment=args.experiment,
             variant=args.variant, source_run_id=plan.get("run_id") or run_dir.name,
@@ -445,7 +495,8 @@ def main():
                 history=digest(args.history) if args.history else None,
                 state=digest(run_dir / "state.json") if (run_dir / "state.json").exists() else None),
             history_fingerprint=(overlap or {}).get("fingerprint"),
-            counts=dict(normalized_records=len(samples), dated_in_window=len(dated),
+            counts=dict(visual_records=len(visual), supplemental_records=len(supplemental),
+                        normalized_records=len(samples), dated_in_window=len(dated),
                         dedup_in_window=len(unique), screening_ready=len(ready_rows),
                         comments_in_window=len(comments_rows),
                         unmatched=len(unmatched),

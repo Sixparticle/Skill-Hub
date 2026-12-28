@@ -112,10 +112,12 @@ def evaluate_platform(sample, as_of, days=28):
     action_authors = defaultdict(set)
     action_threads = defaultdict(set)
     for thread, author in sample.get("thread_owners", {}).items():
-        originators[key(thread)].add(key(author))
+        originators[key(thread)].add(key(author).casefold())
     for record in sample["evidence"]:
+        if record.get("type", "text") not in ("text", "comment", "caption", "speech", "subtitle"):
+            raise ValueError("visual observations and inferences cannot enter the text heat panel")
         at = timestamp(record["published_at"])
-        author, thread = key(record["author"]), key(record["thread"])
+        author, thread = key(record["author"]).casefold(), key(record["thread"])
         kind = record["kind"]
         if kind == "post":
             originators[thread].add(author)

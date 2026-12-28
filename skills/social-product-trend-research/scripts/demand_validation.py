@@ -1,5 +1,7 @@
 """Validate the evidence behind a reviewed product demand judgement."""
+from datetime import date, datetime
 from math import isfinite
+import re
 
 
 SOURCES = ("amazon_reviews", "amazon_search", "google_trends")
@@ -50,3 +52,38 @@ def review_demand(validation):
         reason=validation.get("reason"), supporting_sources=supporting, missing_checks=gaps,
         checks=checks,
     )
+
+
+def audit_reviews(form, demand):
+    """Separate retrieval, locatable reviews, task match and unresolved failures."""
+    review = demand["checks"].get("amazon_reviews") or {}
+    records = review.get("records") or []
+    seen, located, matched, failed, solved = set(), set(), set(), set(), set()
+    invalid = 0
+    for r in records:
+        key = (r.get("asin"), r.get("review_id"))
+        try:
+            day = date.fromisoformat(r["date"])
+            checked = datetime.fromisoformat(form["checked_at"])
+            valid_date = day <= checked.date() and checked.utcoffset() is not None
+        except (ValueError, KeyError, TypeError):
+            valid_date = False
+        ref = r.get("source_ref")
+        if not (review.get("status") == "checked" and valid_date and key not in seen
+                and re.fullmatch("[A-Z0-9]{10}", r.get("asin") or "")
+                and nonempty(r.get("review_id")) and nonempty(ref) and ref not in located
+                and type(r.get("stars")) is int and 1 <= r["stars"] <= 5
+                and nonempty(r.get("quote")) and nonempty(r.get("conditions"))
+                and r.get("reviewed") is True):
+            invalid += 1
+            continue
+        seen.add(key)
+        located.add(ref)
+        if (r["asin"] == form.get("representative_asin") and r.get("relation") == demand["route"]
+                and r.get("match") == "same_obstacle" and nonempty(r.get("match_reason"))):
+            matched.add(ref)
+            if nonempty(r.get("failure")) and r.get("outcome") == "failed":
+                failed.add(ref)
+            if r.get("outcome") == "solved":
+                solved.add(ref)
+    return dict(located=located, matched=matched, failed=failed, solved=solved, invalid=invalid)

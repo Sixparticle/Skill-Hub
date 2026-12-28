@@ -75,6 +75,13 @@ def normalize(row, legacy=False):
     return x
 
 
+def visual_candidate(row, lo, hi):
+    if row.get("kind") != "video" or not row.get("video_version"):
+        return False
+    item = normalize(row)
+    return item["reason"] in (None, "no_text") and lo <= item["date"] <= hi
+
+
 def read_legacy(directory):
     posts = load_json(directory / "sample-index.json")
     full_file = directory / "screening-full-input.json"
@@ -301,6 +308,8 @@ def evaluate(directory, args):
     row_total = sum((r.get("raw") or 0) for r in wide) if legacy else len(discovery)
     before_count = None if legacy else len(dated)
     result = dict(calls=len(wide), requests=len(wide),
+                  visual_candidates=len({(x["platform"], x["id"]) for x in dated
+                                         if visual_candidate(x, lo, hi)}),
                   discovery_calls=sum(r["phase"] == "discovery" for r in wide),
                   comment_calls=sum(r["phase"] == "discovery_comments" for r in wide),
                   charged_micro=amount, charged_usd=amount/1e6,

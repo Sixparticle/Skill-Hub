@@ -1,0 +1,67 @@
+"""Offline checks of frozen input, discovery scheduling and receipt boundaries."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from material_trace import material_key, root, snapshot_window
+from semantic_review import profile, rank, validate_reads, version
+from prepare_rescreen import reconcile
+
+
+class Trace(unittest.TestCase):
+    def setUp(self):
+        self.post = dict(platform="Reddit", kind="post", id="x", title="I need help with this thing")
+        self.article = dict(self.post, body="I tried and bought a replacement but it still failed.")
+
+    def test_comment_not_slug_or_reply(self):
+        row = dict(platform="Reddit", kind="comment", id="c", parent_id="t1_parent",
+                   url="https://reddit.com/r/sub/comments/root/slug/c/?ctx=4")
+        self.assertEqual(root(row), ("root", "url"))
+        self.assertEqual(root(dict(row, post_id="another")), (None, "conflict"))
+        self.assertEqual(root(dict(row, url="https://other.org/comments/foo/")), (None, "unknown"))
+        self.assertEqual(root(dict(row, link_id="t3_root")), ("root", "link_id"))
+        self.assertEqual(root(dict(platform="YouTube", parent_url="https://youtu.be/v1")), ("v1", "parent_url"))
+        with self.assertRaises(ValueError):
+            material_key({"id": "", "platform": "Reddit"})
+
+    def test_shared_pool_and_missing_body(self):
+        self.assertTrue(profile([self.post])[0]["check_detail"])
+        self.assertEqual(profile([self.article])[0]["body_rate"], 1)
+        pool = [self.article, self.article, dict(self.post, id="y")]
+        ordered = rank(pool, 10, True)
+        self.assertEqual(ordered, rank(pool, 10, True))
+        self.assertEqual(len(ordered), 2)
+        row = next(r for r in ordered if r["id"] == "x")
+        self.assertEqual(row["ranks"]["paid_failure"], 1)
+        self.assertIn("action", row["ranks"])
+        self.assertIn("explore", next(r for r in ordered if r["id"] == "y")["ranks"])
+
+    def test_read_requires_version_and_answers(self):
+        decision = dict(who="user", task=None, obstacle=None, attempt=None, result=None,
+                        residual=None, candidate=False, quote="need help", follow_up="read body")
+        receipt = dict(platform="Reddit", id="x", version=version(self.post),
+                       layer="title", decisions=[decision], reviewer="test")
+        self.assertEqual(len(validate_reads([self.post], [receipt])[0]), 1)
+        self.assertEqual(validate_reads([self.article], [receipt])[1], [("Reddit", "x")])
+        with self.assertRaises(ValueError):
+            validate_reads([self.post], rank([self.post], 1, False))
+        decision["quote"] = "something else"
+        with self.assertRaises(ValueError):
+            validate_reads([self.post], [receipt])
+
+    def test_legacy_exclusive_end(self):
+        lo, hi = snapshot_window({"window": ["2026-09-01T00:00:00+08:00", "2026-10-01T00:00:00+08:00"]})
+        self.assertEqual((lo.day, hi.month, hi.day, hi.hour), (1, 9, 30, 23))
+
+    def test_unique_charge_and_difference(self):
+        result = reconcile([dict(call_id="x", charged_micro=10)] * 2, [], [], 18)
+        self.assertEqual((result["unique_known_micro"], result["unexplained_micro"]), (10, 8))
+        self.assertFalse(result["balance_verified"])
+
+    def test_incomplete_cost_records(self):
+        result = reconcile([dict(call_id="x", charged_micro=0),
+                            dict(call_id="x", charged_micro=None, status="failed")], [], [])
+        self.assertFalse(result["reconciled"])
+        self.assertEqual(result["free_attempts"], 1)
+        self.assertEqual(result["unknown_charge_attempts"], 1)

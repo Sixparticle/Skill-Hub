@@ -1,5 +1,7 @@
 # 生活问题讨论热度
 
+新评的热度输入遵循[双榜与证据规则](demand-value.md)。推断和纯画面提名不进入现有亲历计数。热度待判不影响独立价值评审。
+
 以“场景、用户要完成的任务、具体障碍”定义一个问题。不同产品、服务或自制办法都可成为同一问题的证据。合并同义表达，保留会改变解决办法的具体约束。宽泛父问题可以汇总，细分问题各自用直接证据判热。已有或拟议产品形态另记。复现旧版形态门槛时读[历史口径](legacy-hotness.md)。
 
 ## 证据核实
@@ -63,8 +65,8 @@ python scripts/evaluate_problem_heat.py evidence.json
     "窗框上沿进水且难查源头": {
       "Reddit": {
         "evidence": [
-          {"author": "account_a", "thread": "post_a", "kind": "post", "published_at": "2026-11-29T10:00:00+08:00"},
-          {"author": "account_b", "thread": "post_a", "kind": "comment", "published_at": "2026-11-30T10:00:00+08:00"}
+          {"id": "post_a", "quote": "rain enters above the window", "author": "account_a", "thread": "post_a", "kind": "post", "published_at": "2026-11-29T10:00:00+08:00"},
+          {"id": "comment_b", "quote": "water seeps through the top of my frame", "author": "account_b", "thread": "post_a", "kind": "comment", "published_at": "2026-11-30T10:00:00+08:00"}
         ],
         "spread_covered": false,
         "resonance_covered": false
@@ -75,7 +77,7 @@ python scripts/evaluate_problem_heat.py evidence.json
 ```
 
 - 可选 `days` 在输入顶层设置，默认 28。时间窗左开右闭。账号键、讨论串键在同平台规范化，转帖映射到原串。把原作者已知、但主帖正文没有进入证据表的串，以 `thread_owners` 提供“串键 → 作者键”映射。
-- 记录实际行动时在 `evidence` 条目填样本 `id`、亲历 `quote`、`actions` 数组和对应的 `action_quote`。动作可用 `purchase_attempt`、`paid_solution`、`replaced_solution`、`diy`、`repeated_workaround`。`actions_covered` 为 true 仅表示完成了计划内行动证据核查，人数结果供描述和补证使用。
+- 生成双榜时，每条亲历记录都须包含原样本 id 和可定位的连续原句 quote，即使未记录行动也要填写。记录实际行动时在 `evidence` 条目填样本 `id`、亲历 `quote`、`actions` 数组和对应的 `action_quote`。动作可用 `purchase_attempt`、`paid_solution`、`replaced_solution`、`diy`、`repeated_workaround`。`actions_covered` 为 true 仅表示完成了计划内行动证据核查，人数结果供描述和补证使用。
 - 确认固定样本可比后填 `density_panel`，字段为 `eligible_threads`、`matching_threads`、`peer_matching_threads`。后者为同一个分母下各对照问题的讨论串数。
 - 确认评论对照可比后填 `resonance_panel`，字段为 `sampled_threads`、`peer_peak_commenters`。前者包括已成功取样且确认是零的串，后者为各对照问题的最强串人数。当前问题的可比峰值从具名串复算。
 - `spread_covered`、`resonance_covered` 默认 false。只有走完预定且具可比性的入口和深度，才把相应字段设为 true。七天 `weekly_panel` 从本周到最早周共五项，每项为 `eligible_threads`、`matching_threads`，缺采填 null。

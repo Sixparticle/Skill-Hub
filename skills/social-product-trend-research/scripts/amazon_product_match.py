@@ -163,6 +163,7 @@ def audit(payload):
     no_match = not any(r["sales_included"] for r in evaluated)
     return dict(
         code_version=CODE_VERSION,
+        form_id=payload.get("form_id") or demand.get("form_id"),
         problem_id=payload.get("problem_id") or demand.get("problem_id"),
         demand={k: demand.get(k) for k in ("user", "usage_scene", "target_object", "task", "function",
                                            "target_use", "required_specs", "allowed_categories",
@@ -179,8 +180,8 @@ def audit(payload):
         no_matched_product=no_match,
         representative_asin=payload.get("representative_asin"),
         representative_rejected=bool(payload.get("representative_asin") and
-                                     any(r["asin"] == payload.get("representative_asin") and not r["sales_included"]
-                                         for r in evaluated)),
+                                     not any(r["asin"] == payload.get("representative_asin") and r["sales_included"]
+                                             for r in evaluated)),
     )
 
 

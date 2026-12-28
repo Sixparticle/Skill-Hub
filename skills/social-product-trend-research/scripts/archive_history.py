@@ -206,6 +206,13 @@ def record(index, manifest_path, samples_only=False):
     material_rows = {}
     for sample in rows(data.get("samples"), "samples"):
         platform, item_id, url = sample_key(sample)
+        if data.get("value_protocol") == "value-v1":
+            if not item_id or not url:
+                raise ValueError("value-v1 samples require both original ID and URL")
+            material = optional_text(sample, "material_id")
+            if material and (material.split(":", 1)[0].casefold() != platform
+                             or material.partition(":")[2] != item_id):
+                raise ValueError("material_id does not match sample id")
         source_file = field(sample, "file")
         if source_file not in file_names:
             file_names[source_file] = archived_file(directory, source_file)
@@ -248,6 +255,8 @@ def record(index, manifest_path, samples_only=False):
         for link in problem_links:
             problem_id = field(link, "problem_id")
             platform, item_id, url = link_key(link)
+            if data.get("value_protocol") == "value-v1" and not item_id:
+                raise ValueError("value-v1 links require original sample id")
             role = optional_text(link, "role")
             relation = optional_text(link, "relation")
             if role is not None and role not in LINK_ROLES:
@@ -273,6 +282,8 @@ def record(index, manifest_path, samples_only=False):
             source = field(relation, "from")
             target = field(relation, "to")
             reason = optional_text(relation, "reason")
+            if data.get("value_protocol") == "value-v1" and not reason:
+                raise ValueError("merge or split requires a reason")
             db.execute("INSERT INTO problem_relations VALUES (?, ?, ?, ?, ?)",
                        (run_id, kind, source, target, reason))
             relation_count += 1

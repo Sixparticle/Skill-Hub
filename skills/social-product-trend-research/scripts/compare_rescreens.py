@@ -10,6 +10,7 @@ seed, the budget unit and the review protocol, and when every cited piece of evi
 was actually read inside the arm that cites it.
 """
 import argparse
+import hashlib
 import csv
 import json
 import re
@@ -18,6 +19,7 @@ from collections import Counter
 from pathlib import Path
 
 from demand_catalog import check_votes
+from demand_evidence import semantic_key
 
 CODE_VERSION = "compare_rescreens/1.0"
 DECISIONS = ("eligible", "pending", "excluded")
@@ -53,27 +55,35 @@ def key_of(text):
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", text)
 
 
-def semantic_key(problem):
-    return (key_of(problem.get("scenario")), key_of(problem.get("task")), key_of(problem.get("obstacle")))
-
-
 def load_arm(directory):
     directory = Path(directory)
     review = json.loads((directory / "review.json").read_text(encoding="utf-8-sig"))
     plan = json.loads((directory / "plan.json").read_text(encoding="utf-8-sig")) if (directory / "plan.json").exists() else {}
     read_ids = set()
-    for name in ("reads.jsonl", "queue.jsonl"):
-        path = directory / name
-        if path.exists():
-            for row in read_jsonl(path):
-                if row.get("platform") and row.get("id"):
-                    read_ids.add(f"{row['platform']}:{row['id']}")
+    path = directory / "reads.jsonl"
+    counts = Counter()
+    for row in read_jsonl(path) if path.exists() else []:
+        if review.get("value_protocol") and not (row.get("decisions") and row.get("version") and row.get("reviewer")):
+            continue
+        key = f"{row.get('platform')}:{row.get('id')}"
+        if row.get("platform") and row.get("id") and key not in read_ids:
+            read_ids.add(key)
+            counts["comment" if row.get("layer", row.get("kind")) == "comment" else "post"] += 1
+            counts["chars"] += row.get("chars") or 0
+    if review.get("value_protocol"):
+        summary_path = directory / "catalog" / "catalog-summary.json"
+        if summary_path.exists():
+            audit = json.loads(summary_path.read_text(encoding="utf-8-sig"))
+            if (path.exists() and audit.get("reads_digest") == hashlib.sha256(path.read_bytes()).hexdigest()
+                    and audit.get("review_digest") == hashlib.sha256((directory / "review.json").read_bytes()).hexdigest()
+                    and audit.get("materials_read") == len(read_ids) and not audit.get("missing_records")):
+                counts["catalog_verified"] = 1
     problems = review.get("problems") or []
     for problem in problems:
         _, gaps, _, _ = check_votes(problem)
         if gaps:
             problem["review_gaps"] = sorted(set(list(problem.get("review_gaps") or []) + gaps))
-    return dict(directory=str(directory), review=review, plan=plan, read_ids=read_ids,
+    return dict(directory=str(directory), review=review, plan=plan, read_ids=read_ids, counts=counts,
                 problems=problems, verified={p.get("problem_id") for p in problems
                                              if p.get("final_decision") == "eligible"
                                              and not p.get("review_gaps")})
@@ -82,7 +92,7 @@ def load_arm(directory):
 def comparable(left, right):
     issues = []
     for field in ("window", "history_fingerprint", "seed", "budget_chars", "budget_unit",
-                  "rule_version", "review_protocol", "comment_share"):
+                  "rule_version", "review_protocol", "comment_share", "value_protocol"):
         a = left["review"].get(field, left["plan"].get(field))
         b = right["review"].get(field, right["plan"].get(field))
         if a != b:
@@ -91,7 +101,26 @@ def comparable(left, right):
         issues.append("two distinct variants required")
     if not left["review"].get("run_id") or left["review"]["run_id"] == right["review"].get("run_id"):
         issues.append("two independent run ids required")
+    if left["review"].get("value_protocol"):
+        if left["counts"]["post"] != right["counts"]["post"] or left["counts"]["comment"] != right["counts"]["comment"]:
+            issues.append("unequal actual post or comment reads")
+        for field in ("model", "time_limit_minutes", "snapshot_fingerprint"):
+            value = left["review"].get(field) or left["plan"].get(field)
+            if not value or value != (right["review"].get(field) or right["plan"].get(field)):
+                issues.append(f"missing or unequal {field}")
     for arm in (left, right):
+        if arm["review"].get("value_protocol"):
+            elapsed = arm["review"].get("elapsed_minutes")
+            if not elapsed or elapsed > arm["review"].get("time_limit_minutes", 0):
+                issues.append("missing elapsed time or time budget exceeded")
+            if not arm["counts"]["catalog_verified"]:
+                issues.append("catalog missing, incomplete or out of sync with review and receipts")
+            if not arm["read_ids"] or not arm["counts"]["chars"]:
+                issues.append("missing verified reading receipts")
+            if arm["counts"]["chars"] > arm["review"].get("budget_chars", 0):
+                issues.append("reading budget exceeded")
+            if not (arm["review"].get("blind") and arm["review"].get("frozen")):
+                issues.append("unfrozen or unblinded review")
         if not arm["review"].get("review_complete"):
             issues.append(f"{arm['review'].get('variant')} review is not complete")
         seen = Counter(p.get("problem_id") for p in arm["problems"])
@@ -107,8 +136,10 @@ def comparable(left, right):
                 issues.append(f"{arm['review'].get('variant')} {problem.get('problem_id')}: "
                               + ";".join(problem["review_gaps"]))
             for item in problem.get("evidence") or []:
+                if item.get("type") in ("hypothesis", "inference"):
+                    continue
                 key = f"{item.get('platform')}:{item.get('id')}"
-                if arm["read_ids"] and key not in arm["read_ids"]:
+                if key not in arm["read_ids"]:
                     issues.append(f"{arm['review'].get('variant')} cites unread evidence {key}")
     return sorted(set(issues))
 
@@ -123,8 +154,10 @@ def affected_records(left, right):
                 rows.append(dict(variant=variant, problem_id=problem.get("problem_id"),
                                  reason=";".join(problem["review_gaps"])))
             for item in problem.get("evidence") or []:
+                if item.get("type") in ("hypothesis", "inference"):
+                    continue
                 key = f"{item.get('platform')}:{item.get('id')}"
-                if arm["read_ids"] and key not in arm["read_ids"]:
+                if key not in arm["read_ids"]:
                     rows.append(dict(variant=variant, problem_id=problem.get("problem_id"),
                                      reason="evidence not read in this variant", material=key))
     return rows
@@ -302,10 +335,11 @@ def main():
             variant_b=right["review"].get("variant"),
             window=left["review"].get("window"),
             budget_chars=(left["plan"] or {}).get("budget_chars"),
-            spend_chars=dict(a=(left["plan"] or {}).get("spent_post_chars", 0) + (left["plan"] or {}).get("spent_comment_chars", 0),
+            planned_chars=dict(a=(left["plan"] or {}).get("spent_post_chars", 0) + (left["plan"] or {}).get("spent_comment_chars", 0),
                              b=(right["plan"] or {}).get("spent_post_chars", 0) + (right["plan"] or {}).get("spent_comment_chars", 0)),
-            posts_read=dict(a=(left["plan"] or {}).get("posts_read"), b=(right["plan"] or {}).get("posts_read")),
-            comments_read=dict(a=(left["plan"] or {}).get("comments_read"), b=(right["plan"] or {}).get("comments_read")),
+            spend_chars=dict(a=left["counts"]["chars"], b=right["counts"]["chars"]),
+            posts_read=dict(a=left["counts"]["post"], b=right["counts"]["post"]),
+            comments_read=dict(a=left["counts"]["comment"], b=right["counts"]["comment"]),
             eligible_a=sorted(eligible_a), eligible_b=sorted(eligible_b),
             shared=sorted({x.get("problem_id") for x, _ in shared}),
             shared_pairs=[{"a": a, "b": b} for a, b in sorted(pairs)],
