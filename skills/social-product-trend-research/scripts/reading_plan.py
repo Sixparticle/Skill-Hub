@@ -186,13 +186,18 @@ def build_streams(posts, window, seed):
     return order, rotation_unique, explore_unique
 
 
-def merge_streams(streams, weights, budget):
-    """Interleave streams by their character share; transfer the share of exhausted streams."""
+def merge_streams(streams, weights, budget, targets=None):
+    """Interleave streams by their character share; transfer the share of exhausted streams.
+
+    `targets` optionally overrides the per-stream character targets (weights * budget
+    by default). The discovery arm passes the remaining targets after its reach round.
+    """
     transfers = []
     active = {name: deque(items) for name, items in streams.items()}
     weights = dict(weights)
     spent = {name: 0 for name in streams}
-    target = {name: weights[name] * budget for name in streams}
+    target = {name: (targets[name] if targets else weights[name] * budget)
+              for name in streams}
     order = []
     used = set()
     while active:
@@ -229,6 +234,83 @@ def merge_streams(streams, weights, budget):
                             weights[k] for k in active if active[k])))
                 transfers.append(dict(stream=name, chars=share))
     return order, transfers
+
+
+# Discovery-mode entrance shares (first experiment plan; the production
+# baseline stays on arm A/B). Explicit asks/failures, taken action, paid but
+# still struggling, low-rank and new-source exploration.
+DISCOVERY_WEIGHTS = {"explicit": 0.40, "action": 0.20, "paid_failure": 0.20, "explore": 0.20}
+
+
+def merge_streams_reach(streams, weights, budget, stats_out=None):
+    """Reach every entrance once, then split the remaining budget by share.
+
+    Each entrance with readable inventory first gets one fitting item so no
+    entrance is missed before margins are split. Items larger than an
+    entrance's target are deferred to the tail with a recorded reason instead
+    of being silently truncated. A row hitting several entrances is read once
+    and keeps its first selecting entrance as `stream`. When `stats_out` is a
+    dict it receives per-entrance reach accounting: inventory, queued chars,
+    target, shortfall, deferred ids, untouched flag and transfers. Untouched
+    entrances mean the entrance was untested this run.
+    """
+    active = {name: deque(items) for name, items in streams.items()}
+    targets = {name: weights[name] * budget for name in streams}
+    used = set()
+    order = []
+    deferred_rows = []
+    for name in streams:
+        items = active[name]
+        picked = False
+        deferred = []
+        while items and not picked:
+            row = items.popleft()
+            key = (row["platform"], row["id"])
+            if key in used:
+                continue
+            if targets[name] > 0 and len(row["text"]) <= targets[name]:
+                used.add(key)
+                order.append(dict(row, stream=name))
+                picked = True
+            else:
+                deferred.append(dict(row, stream=name, deferred="oversize_for_share"))
+        deferred_rows.extend(deferred)
+    spent = Counter()
+    for row in order:
+        spent[row["stream"]] += len(row["text"])
+    remaining = {name: max(0, targets[name] - spent[name]) for name in streams}
+    rest = {name: [r for r in items if (r["platform"], r["id"]) not in used]
+            for name, items in active.items()}
+    body, transfers = merge_streams(rest, weights, budget, targets=remaining)
+    order.extend(body)
+    seen = set((r["platform"], r["id"]) for r in order)
+    for row in deferred_rows:
+        key = (row["platform"], row["id"])
+        if key in used or key in seen:
+            continue
+        seen.add(key)
+        order.append(row)
+    if stats_out is not None:
+        queued = Counter()
+        chars = Counter()
+        for row in order:
+            if row.get("deferred"):
+                continue
+            queued[row["stream"]] += 1
+            chars[row["stream"]] += len(row["text"])
+        for name in streams:
+            stats_out[name] = dict(
+                inventory=len(streams[name]),
+                inventory_chars=sum(len(r["text"]) for r in streams[name]),
+                target_chars=round(targets[name]),
+                queued_items=queued[name],
+                queued_chars=chars[name],
+                shortfall_chars=max(0, round(targets[name]) - chars[name]),
+                deferred=sorted({f"{r['platform']}:{r['id']}" for r in deferred_rows
+                                 if r["stream"] == name}),
+                untouched=queued[name] == 0)
+        stats_out["transfers"] = transfers
+    return order
 
 
 

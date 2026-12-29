@@ -8,7 +8,8 @@ import random
 import re
 
 from material_trace import material_key, present, root
-from reading_plan import merge_streams, read_jsonl, screener_score, write_jsonl
+from reading_plan import (DISCOVERY_WEIGHTS, merge_streams_reach,
+                          read_jsonl, screener_score, write_jsonl)
 
 
 PATTERNS = {
@@ -52,7 +53,7 @@ def profile(rows):
                  check_detail=k != "comment" and not c["body"]) for (p, e, k), c in groups.items()]
 
 
-def rank(rows, seed, discovery):
+def rank(rows, seed, discovery, stats_out=None):
     pool = {}
     by_platform = defaultdict(list)
     for i, r in enumerate(rows):
@@ -91,8 +92,8 @@ def rank(rows, seed, discovery):
             row["ranks"][name] = i
     if not discovery:
         return ordered
-    return merge_streams(streams, dict(explicit=.45, action=.2, paid_failure=.2, explore=.15),
-                         sum(len(x["text"]) for x in ordered))[0]
+    return merge_streams_reach(streams, DISCOVERY_WEIGHTS,
+                               sum(len(x["text"]) for x in ordered), stats_out)
 
 
 def validate_reads(rows, receipts):
@@ -135,7 +136,8 @@ def main():
         parser.error("positive batch size required")
     rows = read_jsonl(args.input)
     done, stale = validate_reads(rows, read_jsonl(args.reads) if args.reads else [])
-    queue = rank(rows, args.seed, args.discovery)
+    reach = {} if args.discovery else None
+    queue = rank(rows, args.seed, args.discovery, stats_out=reach)
     if args.keep_order:
         queue.sort(key=lambda r: r["order"])
     todo = [r for r in queue if material_key(r) not in done]
@@ -155,6 +157,8 @@ def main():
                    unread=len(todo), batches=files, profile=profile(rows),
                    verified_layers=Counter(r["layer"] for r in done.values()),
                    unread_layers=Counter(r["layer"] for r in todo))
+    if reach is not None:
+        summary["reach"] = reach
     (out / "reading.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf8")
     print(json.dumps({k: summary[k] for k in ("unique_readable", "verified", "unread")}))
 
