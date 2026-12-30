@@ -9,7 +9,7 @@ No network access, no market query, no semantic decision: this script only assig
 records to requests, freezes dates and reports what could not be attributed.
 """
 import argparse
-from material_trace import trace
+from material_trace import trace, root
 from semantic_review import profile
 import hashlib
 import json
@@ -303,6 +303,9 @@ def eligible(samples, window):
             continue
         if row.get("phase") != "discovery":
             continue
+        if str(row.get("request")) == "unmatched":
+            # No verifiable raw package: never guess an address or count as independent support.
+            continue
         item = score.normalize(row)
         if item["date"] and lo <= item["date"] <= hi and item["id"]:
             dated.append(item)
@@ -310,6 +313,28 @@ def eligible(samples, window):
     unique = score.deduplicate(ordered)
     ready = [x for x in unique if x["ready"]]
     return dated, unique, ready
+
+
+def isolate_thread_conflicts(items):
+    """Split out records whose own fields disagree about the root post.
+
+    A conflict that cannot be confirmed from the frozen packages must not enter
+    the screening pool; it is isolated with the conflicting fields for review.
+    """
+    kept, conflicts = [], []
+    for item in items:
+        _, source = root(item)
+        if source == "conflict":
+            conflicts.append(dict(
+                platform=item.get("platform"), id=item.get("id"), kind=item.get("kind"),
+                author=item.get("author"), url=item.get("url"),
+                title=(item.get("title") or "")[:80],
+                conflict_fields={k: item.get(k) for k in
+                                 ("thread_id", "post_id", "link_id", "video_id", "parent_id", "parent_url")
+                                 if item.get(k)}))
+        else:
+            kept.append(item)
+    return kept, conflicts
 
 
 def comment_pool(samples, window):
@@ -436,18 +461,22 @@ def main():
         index, youtube, missing_files = index_responses(run_dir / "responses", call_by_id)
         samples, unmatched = adapt_samples(run_dir, attempts, index, youtube)
         dated, unique, ready = eligible(samples, (lo, hi))
+        ready_pool, ready_conflicts = isolate_thread_conflicts(ready)
         comments = comment_pool(samples, (lo, hi))
+        comments, comment_conflicts = isolate_thread_conflicts(comments)
+        conflict_rows = ready_conflicts + comment_conflicts
 
         history_data = load_json(args.history) if args.history else None
-        overlap = history.summarize(ready, history_data) if history_data else None
+        overlap = history.summarize(ready_pool, history_data) if history_data else None
         if history_data:
             history.verify(history_data, hi, plan.get("run_id") or (args.run_id or run_dir.name))
 
         ready_rows = []
-        for item in ready:
+        for item in ready_pool:
             ready_rows.append(dict(
                 **trace(item), platform=item["platform"], id=item["id"], kind=item.get("kind"), source=item.get("source"),
-                author=item.get("author"), url=item.get("url"), request=item.get("request"),
+                author=item.get("author"), url=item.get("url"), parent_url=item.get("parent_url"),
+                request=item.get("request"),
                 phase=item.get("phase"), published_at=item.get("date") and item["date"].isoformat(),
                 chars=len(item["text"]), body_readable=item.get("body_readable"),
                 text=item["text"], title=item.get("title"), body=item.get("body") or item.get("full"),
@@ -474,6 +503,12 @@ def main():
         endpoints = {a["name"]: a.get("endpoint") for a in attempts if a.get("name")}
         write_json(out / "coverage.json", profile([dict(r, endpoint=r.get("endpoint") or
                    endpoints.get(r.get("request"))) for r in samples]))
+        write_json(out / "trace.json", dict(
+            thread_sources=dict(Counter(r.get("thread_source") or "unknown"
+                                        for r in ready_rows + comments_rows)),
+            conflict_isolated=len(conflict_rows), unmatched=len(unmatched),
+            note="conflict rows carry their own conflicting fields; unmatched rows stay in unmatched.jsonl"))
+        write_jsonl(out / "conflicts.jsonl", conflict_rows)
         write_jsonl(out / "samples.jsonl", samples)
         write_jsonl(out / "ready.jsonl", ready_rows)
         write_jsonl(out / "comments.jsonl", comments_rows)
@@ -499,6 +534,7 @@ def main():
                         normalized_records=len(samples), dated_in_window=len(dated),
                         dedup_in_window=len(unique), screening_ready=len(ready_rows),
                         comments_in_window=len(comments_rows),
+                        conflict_isolated=len(conflict_rows),
                         unmatched=len(unmatched),
                         platform_ready={p: by_platform[p] for p in score.PLATFORMS},
                         loss_reasons=dict(Counter(x["reason"] for x in unique if not x["ready"]))),
