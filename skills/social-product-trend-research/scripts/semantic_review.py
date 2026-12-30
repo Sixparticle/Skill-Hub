@@ -19,6 +19,17 @@ PATTERNS = {
 }
 RULES = {k: re.compile(v, re.I) for k, v in PATTERNS.items()}
 ANSWERS = ("who", "task", "obstacle", "attempt", "result", "residual", "follow_up")
+NO_CANDIDATE_REASONS = ("no_task", "promo_only", "already_solved", "out_of_scope", "missing_context")
+FULL_READ_LAYERS = ("body", "comment")
+PREVIEW_LAYERS = ("title", "excerpt")
+
+
+def plan_fingerprint(input_path, seed, discovery, keep_order, batch_size):
+    """Freeze the reading plan: same input, seed, mode and batch size rebuild nothing."""
+    digest = hashlib.sha256(Path(input_path).read_bytes()).hexdigest()
+    blob = json.dumps(dict(input=digest, seed=seed, discovery=discovery,
+                           keep_order=keep_order, batch_size=batch_size), sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()
 
 
 def content(row):
@@ -117,8 +128,25 @@ def validate_reads(rows, receipts):
                     or not present(d["follow_up"]) or type(d.get("candidate")) is not bool
                     or not present(d.get("quote")) or d["quote"] not in content(row)[1]):
                 raise ValueError(f"incomplete semantic response or invalid quote: {key}")
+            if d.get("reason") is not None and d["reason"] not in NO_CANDIDATE_REASONS:
+                raise ValueError(f"unknown no-candidate reason: {d['reason']}")
         done[key] = dict(receipt, chars=len(content(row)[1]))
     return done, stale
+
+
+def reject_reasons(done):
+    """Count no-candidate reasons and flag batch-wide default vetoes for re-check."""
+    counts = Counter()
+    for receipt in done.values():
+        for d in receipt.get("decisions") or []:
+            if d.get("candidate") is False and d.get("reason"):
+                counts[d["reason"]] += 1
+    review = []
+    total = sum(counts.values())
+    for reason, count in counts.items():
+        if total >= 5 and count / total >= 0.9:
+            review.append(dict(reason=reason, count=count, share=round(count / total, 3)))
+    return dict(counts=dict(counts), default_veto_review=review)
 
 
 def main():
@@ -131,32 +159,73 @@ def main():
     mode.add_argument("--discovery", action="store_true", help="experimental interleaving")
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--batch-size", type=int, default=20)
+    parser.add_argument("--replan", action="store_true",
+                        help="explicitly rebuild the plan in an existing output directory")
     args = parser.parse_args()
     if args.batch_size < 1:
         parser.error("positive batch size required")
     rows = read_jsonl(args.input)
     done, stale = validate_reads(rows, read_jsonl(args.reads) if args.reads else [])
-    reach = {} if args.discovery else None
-    queue = rank(rows, args.seed, args.discovery, stats_out=reach)
-    if args.keep_order:
-        queue.sort(key=lambda r: r["order"])
-    todo = [r for r in queue if material_key(r) not in done]
     out = args.output_dir
     out.mkdir(parents=True, exist_ok=True)
+    fingerprint = plan_fingerprint(args.input, args.seed, args.discovery, args.keep_order,
+                                   args.batch_size)
+    previous = None
+    if (out / "reading.json").exists() and not args.replan:
+        previous = json.loads((out / "reading.json").read_text(encoding="utf-8"))
+        if previous.get("plan_fingerprint") != fingerprint:
+            parser.error("reading plan mismatch: resume in a fresh output directory or pass --replan")
+    reach = None
+    if previous and (out / "ranked.jsonl").exists():
+        # Resume: reuse the frozen queue. Never re-rank a submitted plan.
+        queue = read_jsonl(out / "ranked.jsonl")
+        versions = {material_key(r): version(r) for r in rows if present(content(r)[1])}
+        for row in queue:
+            if versions.get(material_key(row)) != row.get("version"):
+                parser.error("queued material no longer matches the frozen input; pass --replan")
+        reach = previous.get("reach")
+    else:
+        reach = {} if args.discovery else None
+        queue = rank(rows, args.seed, args.discovery, stats_out=reach)
+        if args.keep_order:
+            queue.sort(key=lambda r: r["order"])
+        previous = None
+    plan_keys = {f"{r['platform']}:{r['id']}" for r in queue}
+    batch_of = (previous or {}).get("batch_of")
+    if not batch_of:
+        batch_of = {f"{r['platform']}:{r['id']}": i // args.batch_size + 1
+                    for i, r in enumerate(queue)}
+    for key, receipt in done.items():
+        kid = f"{key[0]}:{key[1]}"
+        if kid not in plan_keys:
+            raise ValueError(f"read outside plan: {kid}")
+        declared = receipt.get("batch")
+        if declared is not None and str(declared) != str(batch_of.get(kid)):
+            raise ValueError(f"receipt batch mismatch: {kid}")
+    todo = [r for r in queue if f"{r['platform']}:{r['id']}" not in done]
+    by_batch = defaultdict(list)
+    for row in todo:
+        by_batch[batch_of[f"{row['platform']}:{row['id']}"]].append(row)
+    files = []
+    for number in sorted(by_batch):
+        files.append(f"read-{number:04d}.jsonl")
+        write_jsonl(out / files[-1], [{k: r[k] for k in ("platform", "id", "version", "layer", "text")}
+                                      for r in by_batch[number]])
     write_jsonl(out / "ranked.jsonl", queue)
     write_jsonl(out / "verified-reads.jsonl", done.values())
-    # Give readers unlabelled text only. Use the manifest, never glob stale batch files.
-    files = []
-    for i in range(0, len(todo), args.batch_size):
-        files.append(f"read-{i//args.batch_size+1:04d}.jsonl")
-        write_jsonl(out / files[-1], [{k: r[k] for k in ("platform", "id", "version", "layer", "text")}
-                                      for r in todo[i:i+args.batch_size]])
     summary = dict(schema="reading-v1", seed=args.seed, discovery=args.discovery, keep_order=args.keep_order,
                    missing_text=sum(not present(content(r)[1]) for r in rows),
                    input_rows=len(rows), unique_readable=len(queue), verified=len(done), stale=stale,
                    unread=len(todo), batches=files, profile=profile(rows),
                    verified_layers=Counter(r["layer"] for r in done.values()),
-                   unread_layers=Counter(r["layer"] for r in todo))
+                   unread_layers=Counter(r["layer"] for r in todo),
+                   plan_fingerprint=fingerprint, resumed=bool(previous), replanned=args.replan,
+                   batch_of=batch_of,
+                   report=dict(planned=len(queue),
+                               preview=sum(1 for r in done.values() if r["layer"] in PREVIEW_LAYERS),
+                               full_read=sum(1 for r in done.values() if r["layer"] in FULL_READ_LAYERS),
+                               semantic_passed=len(done), unread=len(todo)),
+                   no_candidate_reasons=reject_reasons(done))
     if reach is not None:
         summary["reach"] = reach
     (out / "reading.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf8")

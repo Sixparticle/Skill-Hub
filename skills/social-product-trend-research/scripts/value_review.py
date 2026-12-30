@@ -122,6 +122,16 @@ GAPS = {"override": "改判依据", "H1": "问题重要性", "H2": "剩余缺口
         "next_check": "下一项验证"}
 
 
+def action_of(row):
+    """Research-card action: clarify the task, prioritise one check, or proceed."""
+    gaps = [g for g in (row.get("value_gaps") or "").split("|") if g]
+    if row.get("value_ready"):
+        return "继续推进"
+    if any(g in ("H1", "H2") for g in gaps):
+        return "先澄清任务"
+    return "优先补证"
+
+
 def display(column, value):
     if column == "value_gaps" and value:
         return "、".join(GAPS.get(k, k) for k in value.split("|"))
@@ -141,8 +151,10 @@ def save_boards(out, needs, forms, write_csv):
          "form": "形态", "us_fit": "美国适用性", "demand_validation_route": "核验路径",
          "representative_asin": "代表 ASIN", "matching_reviews": "同任务评论", "H2_reason": "剩余缺口", "H3_reason": "购买理由",
          "H4_reason": "净改善依据", "next_check": "下一项验证"}),
-        ("pending-forms", "待验证形态", [x for x in forms if x["opportunity_status"] == "待验证"],
-         {"problem_id": "需求", "form": "形态", "reason": "当前依据", "traceable_reviews": "可复核评论", "value_gaps": "未通过项",
+        ("pending-forms", "待验证形态", [dict(x, action=action_of(x)) for x in forms
+                                        if x["opportunity_status"] == "待验证"],
+         {"problem_id": "需求", "form": "形态", "reason": "当前依据", "action": "行动建议",
+          "traceable_reviews": "可复核评论", "value_gaps": "未通过项",
           "next_check": "下一项验证"}),
         ("excluded-forms", "暂不推进", [x for x in forms if x["opportunity_status"] == "暂不推进"],
          {"problem_id": "需求", "form": "形态", "exclusion_reason": "排除依据", "reason": "评审理由"}),

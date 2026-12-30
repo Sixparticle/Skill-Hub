@@ -208,6 +208,114 @@ def fingerprint_of(needs, opportunities, review):
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+def build_layers(needs, opportunities):
+    """Five report views from the same records; native metrics keep their own meanings."""
+    def has(row, field):
+        return present(row.get(field))
+    browse = []
+    for n in needs:
+        if (has(n, "task") and has(n, "obstacle") and has(n, "main_line")
+                and n["quoted_evidence"] >= 1 and n["semantic_checked"] >= 1):
+            browse.append(dict(problem_id=n["problem_id"],
+                               single_source="|" not in (n.get("platforms") or ""),
+                               semantic_level="corrected" if n["semantic_corrected"] else "checked",
+                               platforms=n.get("platforms")))
+    by_problem = defaultdict(list)
+    for o in opportunities:
+        by_problem[o["problem_id"]].append(o)
+    entity = []
+    for pid in sorted(by_problem):
+        forms = [o for o in by_problem[pid]
+                 if o["opportunity_status"] in ("优先研究", "待验证")
+                 and (has(o, "solves_obstacle") or has(o, "fit_evidence"))]
+        if forms:
+            entity.append(dict(problem_id=pid, forms=len(forms),
+                               form_ids="|".join(o["form_id"] for o in forms)))
+    focus = [dict(problem_id=n["problem_id"], h1=n["H1"], forms=n["forms"])
+             for n in needs if n["H1"] == "supported" and (n["verified"] or n["forms"])]
+    tasks = {}
+    for o in opportunities:
+        if (o["opportunity_status"] in ("优先研究", "待验证") and has(o, "next_check")):
+            task = tasks.setdefault(key_of(o["next_check"]),
+                                    dict(check=o["next_check"], problem_ids=set(), form_ids=set()))
+            task["problem_ids"].add(o["problem_id"])
+            task["form_ids"].add(o["form_id"])
+    checks = [dict(check=t["check"], problem_ids="|".join(sorted(t["problem_ids"])),
+                   form_ids="|".join(sorted(t["form_ids"])), linked_items=len(t["form_ids"]))
+              for t in tasks.values()]
+    checks.sort(key=lambda c: (-c["linked_items"], c["check"]))
+    formal = [dict(problem_id=o["problem_id"], form_id=o["form_id"])
+              for o in opportunities if o["high_value"]]
+    return dict(need_browse=browse, entity_entries=entity, focus_analysis=focus,
+                priority_checks=checks, formal_research=formal,
+                counts=dict(need_browse=len(browse), entity_needs=len(entity),
+                            entity_forms=sum(e["forms"] for e in entity),
+                            focus_analysis=len(focus), priority_checks=len(checks),
+                            formal_research=len(formal)))
+
+
+def research_cards(needs, opportunities):
+    """One card per live form: what to check first, current basis, biggest doubt, stop rule."""
+    scenes = {n["problem_id"]: n.get("main_line") for n in needs}
+    cards = []
+    for o in opportunities:
+        if o["opportunity_status"] not in ("优先研究", "待验证"):
+            continue
+        if not (present(o.get("next_check")) or o.get("market_due")):
+            continue
+        gaps = [g for g in (o.get("value_gaps") or "").split("|") if g]
+        cards.append(dict(problem_id=o["problem_id"], form_id=o["form_id"], form=o.get("form"),
+                          main_line=scenes.get(o["problem_id"]), status=o["opportunity_status"],
+                          basis="|".join(f"{h}:{o.get(h)}" for h in CLAIMS),
+                          doubt="|".join(gaps), first_check=o.get("next_check"),
+                          cheapest_check=o.get("next_check"),
+                          stop_condition=o.get("stop_condition")))
+    return cards
+
+
+def destinations(needs, opportunities):
+    """Every nominated item lands in exactly one destination this round."""
+    by_problem = defaultdict(list)
+    for o in opportunities:
+        by_problem[o["problem_id"]].append(o)
+    counts = Counter()
+    for n in needs:
+        if n["need_status"] == "rejected":
+            counts["withdrawn"] += 1
+        elif n["merged_ids"] and "|" in n["merged_ids"]:
+            counts["merged"] += 1
+        elif n["needs_rejudgement"]:
+            counts["needs_rejudgement"] += 1
+        elif n["need_status"] == "pending":
+            counts["pending_evidence"] += 1
+        elif n["forms"] == 0:
+            counts["kept_without_form"] += 1
+        elif all(o["opportunity_status"] == "暂不推进" for o in by_problem[n["problem_id"]]):
+            counts["excluded"] += 1
+        else:
+            counts["carried_with_forms"] += 1
+    return dict(counts)
+
+
+def delivery_blockers(needs, opportunities):
+    """Stats, links, quotes and final states must agree before formal delivery."""
+    blockers = []
+    formal = {o["form_id"] for o in opportunities
+              if o["opportunity_status"] == "优先研究" and o["high_value"]}
+    by_problem = defaultdict(list)
+    for o in opportunities:
+        by_problem[o["problem_id"]].append(o)
+    for o in opportunities:
+        if o["in_report"] and (o["form_id"] not in formal or not o["value_ready"]):
+            blockers.append(dict(kind="in_report_not_formal", problem_id=o["problem_id"],
+                                 id=o["form_id"]))
+    for n in needs:
+        if n["in_report"] and not any(o["in_report"] for o in by_problem[n["problem_id"]]):
+            blockers.append(dict(kind="nominated_problem_without_formal_row",
+                                 problem_id=n["problem_id"], id=None))
+    return blockers
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review", type=Path, required=True)
@@ -525,6 +633,7 @@ def main():
                     market_status=form.get("market_status"), representative_asin=form.get("representative_asin"),
                     purchaseable=form.get("purchaseable"), sales_basis=form.get("sales_basis"),
                     reason=form.get("reason"), next_check=form.get("next_check"),
+                    stop_condition=form.get("stop_condition"),
                     evidence="|".join(str(x.get("id")) if isinstance(x, dict) else str(x)
                                        for x in (form.get("evidence") or [])),
                     verified=verified and not excluded and not conflicts and
@@ -591,6 +700,14 @@ def main():
             if pid not in covered_history:
                 missing.append(dict(kind="historical_problem_not_reviewed", problem_id=pid, reasons="missing"))
 
+        layers = build_layers(needs, opportunities)
+        cards = research_cards(needs, opportunities)
+        blockers = delivery_blockers(needs, opportunities)
+        for b in blockers:
+            missing.append(dict(kind="inconsistent_delivery", problem_id=b["problem_id"],
+                                platform=None, id=b.get("id"), material=None, quote=None,
+                                reasons=b["kind"]))
+
         out = args.output_dir
         out.mkdir(parents=True, exist_ok=True)
         write_csv(out / "needs.csv",
@@ -626,6 +743,11 @@ def main():
             for problem in problems for form in (problem.get("forms") or [])
         ])
         write_jsonl(out / "changes.jsonl", changes)
+        write_csv(out / "research-cards.csv",
+                  ["problem_id", "form_id", "form", "main_line", "status", "basis", "doubt",
+                   "first_check", "cheapest_check", "stop_condition"], cards)
+        (out / "report-layers.json").write_text(json.dumps(layers, ensure_ascii=False, indent=2)
+                                                + "\n", encoding="utf-8")
         write_csv(out / "missing-evidence.csv", ["kind", "problem_id", "platform", "id", "material",
                                                  "quote", "reasons"], [
             [m.get("kind"), m.get("problem_id"), m.get("platform"), m.get("id"), m.get("material"),
@@ -663,6 +785,10 @@ def main():
                 for _ in (pid,))),
             scope_verified_forms=sum(1 for o in opportunities if o["verified"]),
             verified_opportunities=boards["high_value_forms"],
+            layers=layers["counts"], destinations=destinations(needs, opportunities),
+            delivery_ok=not blockers,
+            delivery_blockers=[dict(kind=b["kind"], problem_id=b["problem_id"], id=b.get("id"))
+                               for b in blockers],
             needs_product_evidence_ready=sum(1 for n in needs if n["product_evidence_ready"]),
             in_report_opportunities=sum(1 for o in opportunities if o["in_report"]),
             market_due=len(due), market_checked=complete,

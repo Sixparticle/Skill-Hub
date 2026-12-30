@@ -12,9 +12,17 @@ python -B scripts/semantic_review.py --input snapshot/comments.jsonl --output-di
 
 预算沿用[采集规则](collection.md)，单轮默认 $3，保留约 $1.50 给固定对照、定向补证及市场核验。卖家精灵另记额度。逐批记录已知免费、付费、失败、未知费用和前后余额。可用 --balance-delta-micro 传入前后余额差（微美元）。按 call_id 核对重复及跨批请求，用 unique_known_micro 查看已知去重小计，unexplained_micro 查看未解释差额，未对账时保留差额和已知小计，禁止将差额归因或声明等预算。按每条有效新增正文、评论、独立证据的成本决定是否续采。
 
+## 统一批次与续跑（日常默认）
+
+每轮只用一个冻结输入和一份阅读计划。`semantic_review.py` 首次运行时生成队列并写入 `reading.json`（含 `plan_fingerprint`，绑定输入、种子、模式和批次大小）；此后在同一输出目录续跑只复用该计划：不重排、已提交判断不重算，批次编号保持稳定。输入、种子或模式改变时脚本拒绝混跑——要么换新目录，要么显式传 `--replan` 重建并注明原因。回执可带 `batch` 字段，与计划分配不符时拒绝充数。
+
+回执在提交时由脚本绑定版本、层级和原句：不得重打元数据，不得用推断补齐原话。未提名的材料可选一个原因（`no_task` 无具体任务、`promo_only` 仅推广、`already_solved` 明确已解决、`out_of_scope` 范围外、`missing_context` 上下文不足）并点选对应句段；已解决可同时作为旧问题反例；未回复保持未读。同一原因在同一轮被无差别大量使用时，`reading.json` 的 `no_candidate_reasons.default_veto_review` 会列出复查提示；抽查应覆盖被放弃的材料，避免只审幸存者。
+
+`reading.json` 的 `report` 分报四个数：planned（计划条数）、preview（只读标题或摘要）、full_read（正文或评论实读）、semantic_passed（语义通过）。标题预览只用于决定是否展开；要形成行为结论必须看足上下文，核对否定、更新与结局。中断续跑复用同一运行、队列、回包和已提交判断；对结果未知的付费请求先查账或标受限，防止重复计费。
+
 ## 实际阅读
 
-日常继续按原排序、平台及来源轮转、易漏复核和分层随机抽审分配预算；现行生产策略作为基线保留。保留原版 reading_plan.py 的 A/B 对照。semantic_review.py 可接收已分层的原始行子集或 reading_plan.py 导出的 queue.jsonl（复用原排队顺序时加 --keep-order），默认按显性分排列。
+方法比较按原排序、平台及来源轮转、易漏复核和分层随机抽审分配预算；现行生产策略作为基线保留。保留原版 reading_plan.py 的 A/B 对照，日常研究不要求先选 A、B 或 discovery。semantic_review.py 可接收已分层的原始行子集或 reading_plan.py 导出的 queue.jsonl（复用原排队顺序时加 --keep-order），默认按显性分排列。
 
 **发现入口分配（首个实验方案，实测后再决定是否替换默认值）。** 在并行实验加 `--discovery`，按四个原帖阅读入口交织分配实读预算：
 
