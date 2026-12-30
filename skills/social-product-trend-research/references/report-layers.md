@@ -40,7 +40,17 @@
 | ④ 优先补证计划 | `missing-evidence.csv` 的查证任务、各形态 `next_check` 与停止条件 |
 | ⑤ 正式高价值机会 | `high-value.csv`（允许为空） |
 
-`catalog-summary.json` 的 `confirmed_needs`、`scope_verified_forms`、`market_checked`、`high_value_forms`、`in_report_opportunities` 分别对应上述各层的全量数字，首页数字必须与之一致。
+`catalog-summary.json` 里的 `confirmed_needs`、`scope_verified_forms`、`market_checked`、`high_value_forms`、`in_report_opportunities` 是**原生统计，含义各自独立，不再直接充作五层全量数字**。五个报告层从同一组记录分别生成，`demand_catalog.py` 统一输出 `report-layers.json`（各层明细行与 `counts`），首页数字必须与 `report-layers.json` 的 `counts` 一致；明细与 CSV 按 ID 对账。
+
+| 报告层 | 如何计数 | 必须防止 |
+|---|---|---|
+| ① 需求浏览 | 有足够原文说明任务与障碍的独立问题（任务、障碍、主行齐全，至少一条已引用原文且语义已核），标单源、转述和已核程度 | 未双审导致全消失；语义不足的标题混入 |
+| ② 实体切入点 | 可解释实体路径（solves_obstacle 或 fit_evidence 非空）且未排除的形态所涉及的需求数，另列真实形态数 | 空占位、被撤销或已排除形态混入；有路径却无依据 |
+| ③ 重点分析 | H1 有支持且有具体代价或限制、经选入的独立问题，列相关形态和反例 | 直接用完成市场核验数（market_checked）代替 |
+| ④ 优先补证 | 仍能改变决策、未完成且去重的查证任务（按 next_check 内容归并），共用任务保留所涉问题、形态和证据 | 同一问题复制十条待办 |
+| ⑤ 正式研究 | 最终严格通过的形态集合（high_value），与高价值榜一致 | 用主报告收录数、研究建议或旧标签代替 |
+
+**去向核对。** 每项本轮提名必须能追到新问题（carried_with_forms 或 kept_without_form）、合并（merged）、待补（pending_evidence 或 needs_rejudgement）、撤销（withdrawn）或排除（excluded）之一；`catalog-summary.json` 的 `destinations` 给出各去向计数。统计、链接、引用和最终状态相互矛盾时（如标记主报告收录却不在正式层、value_gaps 未清），`delivery_ok` 为 false、`delivery_blockers` 列出矛盾项，正式交付被阻止并报告错误；真实业务证据不足允许交付标明受限的结果。
 
 ## 四、低产时的限制来源说明
 
